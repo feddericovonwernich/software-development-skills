@@ -76,6 +76,12 @@ query = dict(item.split('=', 1) for item in query.split('&') if item)
 parts = path.split('/')
 assert parts[0] == 'repos' and '/'.join(parts[1:3]).lower() == {name!r}, path
 parts = parts[3:]
+if parts == ['issues'] and method == 'GET':
+    assert query['state'] == 'all' and query['direction'] == 'desc', query
+    size, page = int(query['per_page']), int(query['page'])
+    listed = list(reversed(state.get('issues', [])))[size * (page - 1):size * page]
+    answer([dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], body=one['body'],
+                 state=one.get('state', 'open'), **(dict(pull_request=dict()) if one.get('pull') else dict())) for one in listed])
 if query.get('page', '1') != '1':
     answer([] if parts[-1] not in ('runs', 'check-runs', 'status') else dict(workflow_runs=[], check_runs=[], statuses=[]))
 if not parts:
@@ -92,9 +98,6 @@ def issue(one):
     return dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], state=one.get('state', 'open'),
                 body=one['body'], **(dict(pull_request=dict()) if one.get('pull') else dict()))
 
-if parts == ['issues'] and method == 'GET':
-    assert query['state'] == 'all' and query['direction'] == 'desc', query
-    answer([issue(one) for one in reversed(state.get('issues', []))])
 if parts[0] == 'issues' and method == 'GET':
     answer(issue(next(one for one in state['issues'] if one['number'] == int(parts[1]))))
 if parts[0] == 'pulls':

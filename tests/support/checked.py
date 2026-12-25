@@ -165,11 +165,14 @@ class CheckedFixture(PublishingFixture):
         self.producers.setdefault((decision['gate'], decision['scope']), []).append(outcome)
         return prepared
 
-    def version_of(self, name):
-        """Another version of the tests with its own fresh baseline observation: (inputs, evidence)."""
+    def version_of(self, name, of_slice=False):
+        """Another version of the tests with its own fresh baseline observation: (inputs, evidence). The change does not exist
+        yet, so only a slice, which binds the commit before it, has a revision."""
         f = self.reviews
         test = f.retain(f'test_{name}.py', f'assert summary([]) == 0  # {name}\n')
         inputs, evidence = f.bind(name, f.base, f'{f.base} {name}: setup passed; the count is missing\n')
+        if not of_slice:
+            del inputs['revision']
         return {**inputs, 'artifact': [test], 'technical_artifact': test['path'], 'proof': f.baseline_proof(evidence)}, evidence
 
     def open_review(self, gate, inputs, scope='ticket', **expected):

@@ -10,7 +10,7 @@ from ..delivery.assignment import FACTORY_ORCHESTRATOR, WORKER
 from ..delivery.gate import open_items, unruled_findings
 from ..delivery.ticket import (
     check_debt_ticket, check_issue, find_leftover, leftover_end, leftover_goes, leftover_marker, leftover_text, leftovers,
-    owner_decides, parse_leftover_end, read_brief, require_end, require_ends, require_finished, require_publishable, require_ruled,
+    owner_decides, parse_leftover_end, read_brief, require_end, require_ends, require_finished, require_issue_chosen, require_publishable, require_ruled,
     with_owner,
 )
 from .round import locked, validate_history
@@ -74,9 +74,9 @@ def _text(opened, brief, entry):
     for ref in entry['item']['from']:
         digest, _, identity = ref.partition(':')
         sources += [found for found in verdicts.get(digest, {}).get('findings', []) if found['id'] == identity]
-    revision = retained_inputs(fields, root)['inputs']['revision']
-    roots = [opened[name] for name in ('delivery_root', 'worktree', 'planning_root')] + [str(Path.home())]
-    return leftover_text(entry, opened['ticket'], revision, sources, roots)
+    inputs = retained_inputs(fields, root)['inputs']
+    roots = [opened[name] for name in ('delivery_root', 'worktree', 'planning_root')]
+    return leftover_text(entry, opened['ticket'], inputs, sources, roots, str(Path.home()))
 
 
 def _open(args):
@@ -105,7 +105,9 @@ def view(args):
 
 def text(args):
     opened, brief = _open(args)
-    title, body = _text(opened, brief, find_leftover(_found(opened, brief), args.item))
+    entry = find_leftover(_found(opened, brief), args.item)
+    require_issue_chosen(entry)
+    title, body = _text(opened, brief, entry)
     require_publishable(title, body)
     return result(dict(title=title, body=body), judgment_required=(
         "Publish it only with the owner's word, and read it first: it must hold no private detail.",))
@@ -134,9 +136,17 @@ def find(args):
     where = _repository(opened)
     if where is None:
         return dict(repository=None, issue=None, next='There is no GitHub repository with issues: file a Tech Debt ticket')
-    found = runtime.issue_holding(Path(opened['worktree']), where, leftover_marker(opened['ticket'], entry['item']['id']))
-    return dict(repository=where['name'], issue=found and found['url'], state=found and found['state'],
-                next='Record it with leftover end --issue' if found else 'None yet: create it with the text of leftover text')
+    marker = leftover_marker(opened['ticket'], entry['item']['id'])
+    found, complete = runtime.issue_holding(Path(opened['worktree']), where, marker)
+    if found:
+        following = 'Record it with leftover end --issue'
+    elif complete:
+        following = 'None yet: create it with the text of leftover text'
+    else:
+        following = (f'Not known: the search stopped before the older issues. Search {where["name"]} on GitHub for {marker} '
+                     'before you create one')
+    return dict(repository=where['name'], issue=found and found['url'], state=found and found['state'], complete=complete,
+                next=following)
 
 
 def _require_recorder(opened, brief):

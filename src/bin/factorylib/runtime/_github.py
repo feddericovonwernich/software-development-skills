@@ -114,13 +114,14 @@ def issue_facts(root, where, number):
 
 
 def issue_holding(root, where, text):
-    """The newest issue whose body holds this text, open or not, or None among the newest three thousand entries."""
+    """The newest issue whose body holds this text, open or not, or None; and whether the whole list was read. After the
+    newest three thousand entries the search stops, and None then says nothing about the older ones."""
     for page in range(1, _PAGES + 1):
         found = api(root, where['host'], f"repos/{where['name']}/issues?state=all&sort=created&direction=desc&per_page={_PAGE}&page={page}")
         match = next((issue for issue in map(_issue, found) if text in issue['body'] and not issue['pull_request']), None)
         if match or len(found) < _PAGE:
-            return match
-    return None
+            return match, True
+    return None, False
 
 
 def _source(name):

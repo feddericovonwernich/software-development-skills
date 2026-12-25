@@ -1,4 +1,6 @@
 """What a checked ticket leaves behind: closure asks an end for each item, and the run one for each question (ADR-051)."""
+from pathlib import Path
+
 from support.checked import CheckedFixture, finding, item, ref
 
 
@@ -31,11 +33,14 @@ class CheckedClosureTest(CheckedFixture):
         self.assertEqual([(name, entry['end']) for name, entry in found.items()], [('T1', None), ('T2', None), ('T3', None)])
         # An issue: the factory writes it, and GitHub's own answer ends the item.
         written = self.call('leftover', 'text', self.record, 'T1')
+        self.assertIn(f'before the change, on `{self.reviews.base}`', written['body'])
         self.assertNotIn(str(self.reviews.delivery), written['body'])
         self.assertNotIn('@someone', written['body'])
         self.assertIn('Run summary twice.', written['body'])
         self.assertIn(self.reviews.base, written['body'])
         self.assertIsNone(self.call('leftover', 'find', self.record, 'T1')['issue'])
+        self.assertIn('create it', self.call('leftover', 'find', self.record, 'T1')['next'])
+        self.search_stops_early()
         self.end('T1', '--issue', self.create_issue('Another text'), status=1, violation='leftover_issue')
         self.end('T1', '--issue', self.create_issue(written['body'], pull=True), status=1, violation='leftover_issue')
         self.end('T1', '--issue', 'https://github.com/other/app/issues/1', status=1, violation='leftover_issue')
@@ -45,6 +50,7 @@ class CheckedClosureTest(CheckedFixture):
         self.assertEqual(self.end('T1', '--issue', url)['end'], dict(kind='issue', at=url))
         # The owner decides where an unproven claim goes, and only there.
         self.end('T3', '--issue', url, status=1, violation='owner_answer_required')
+        self.call('leftover', 'text', self.record, 'T3', status=1, violation='owner_answer_required')
         self.ask_owner('--leftover', 'T2', '--goes', 'nowhere', status=1, violation='answer_not_due')
         self.owner_says(self.ask_owner('--leftover', 'T3', '--goes', "the owner's list of checks"))
         self.assertEqual(self.leftovers()['T3']['end'], dict(kind='kept', at="the owner's list of checks"))
@@ -59,6 +65,29 @@ class CheckedClosureTest(CheckedFixture):
         self.end('T2', '--issue', self.create_issue(written['body'], state='closed'), status=1, violation='leftover_issue')
         self.end('T2', '--issue', self.create_issue(written['body']))
         self.cli('schedule', 'release')
+
+    def test_closure_reads_again_what_a_lane_was_given(self):
+        """The gate was checked long before: a claims file changed since then says that the ruling answered something else."""
+        tests, code = self.reviewed()
+        claims, = Path(code).parent.glob('review/checker/*/claims.md')
+        given = claims.read_text()
+        for identity in ('T1', 'T2', 'T3'):
+            self.end(identity, '--with-owner')
+        self.close_checked(tests, code)
+        claims.write_text(given + 'Nothing else is owed.\n')
+        self.close_checked(tests, code, status=1)
+        claims.write_text(given)
+        self.close_checked(tests, code)
+
+    def search_stops_early(self):
+        """A full last page is not the end of the list: an older issue may hold the marker."""
+        kept = self.github()
+        self.set_github(issues=[dict(number=number, body='Another') for number in range(1, 3002)])
+        found = self.call('leftover', 'find', self.record, 'T1')
+        self.assertEqual((found['issue'], found['complete']), (None, False))
+        self.assertIn('factory-leftover:', found['next'])
+        self.assertNotIn('create it', found['next'])
+        self.save_github(kept)
 
     def test_a_run_can_stop_and_go_on_with_a_question_open(self):
         self.reviewed()

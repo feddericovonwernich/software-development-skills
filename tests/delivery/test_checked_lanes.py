@@ -189,7 +189,7 @@ class CheckedSlicesTest(CheckedFixture):
         a, _ = self.both(path, a='REQUEST_CHANGES')
         self.rule(path, [item('P1', 'GAP', ref(a), title='The empty list')])
         self.gate(path)
-        inputs, self.evidence = self.version_of('slice')
+        inputs, self.evidence = self.version_of('slice', of_slice=True)
         author = self.prepare_lane(self.producing('tests', 'slice-01'), 'author')
         text = Path(author['dispatch']).read_text()
         self.assertIn('Gaps the plan review left to the tests', text)
@@ -204,3 +204,37 @@ class CheckedSlicesTest(CheckedFixture):
         self.gate(path)
         author = self.prepare_lane(self.producing('code', 'slice-01'), 'author')
         self.assertNotIn('P1', Path(author['dispatch']).read_text())
+
+    def review_slice(self, scope, *ruling):
+        inputs, self.evidence = self.version_of(scope, of_slice=True)
+        self.produce('tests', scope, evidence=self.evidence)
+        path = self.open_review('tests', inputs, scope)
+        self.both(path)
+        checker = self.prepare_lane(path, 'checker')
+        self.rule(path, ruling, prepared=checker)
+        return path, checker
+
+    def test_a_gap_of_another_slice_holds_only_that_slice(self):
+        """Every slice's review is given the plan's gaps, and the first one was sent back for a test that is not its own."""
+        path = self.round_of_plan('plan')
+        a, b = self.both(path, a='REQUEST_CHANGES', b='REQUEST_CHANGES')
+        self.rule(path, [item('P1', 'GAP', ref(a)), item('P2', 'LATER', ref(b))])
+        path, checker = self.review_slice('slice-01', item(
+            'P1', 'GAP', untestable=True, fix='No test can show this: the plan puts it in slice-02.'))
+        self.assertIn('"No test can show this: the plan puts it in slice-NN"', Path(checker['dispatch']).with_name('claims.md').read_text())
+        self.gate(path)
+        self.assertEqual([entry['id'] for entry in self.owed('tests', 'slice-02')['carried']], ['P1'])
+        self.assertEqual([entry['id'] for entry in self.leftovers()], ['P1', 'P2'])  # Until that slice covers it.
+        # A leftover of a plan has no commit to name, and can still be written, left with the owner and filed.
+        written = self.call('leftover', 'text', self.record, 'P2')
+        self.assertIn('The tests review of plan, before anything was built', written['body'])
+        self.call('leftover', 'end', self.record, 'P1', '--with-owner')
+        self.call('leftover', 'end', self.record, 'P2', '--issue', self.create_issue(written['body']))
+        self.assertEqual([entry['end']['kind'] for entry in self.leftovers()], ['owner', 'issue'])
+
+    def leftovers(self):
+        return self.call('leftover', 'list', self.record)['leftovers']
+
+    def owed(self, gate, scope):
+        opened = layout('open', str(self.record))
+        return _checked.owes(opened, read_brief(Path(opened['ticket_run']))[0], gate, scope)

@@ -11,7 +11,7 @@ from factorylib.core import Failure
 from factorylib.delivery.gate import decided_item, item_subject, owner_answer, rounds_subject
 from factorylib.delivery.ticket import (
     check_debt_ticket, check_issue, leftover_end, leftover_goes, leftover_marker, leftover_text, leftovers, require_end,
-    require_ends, require_finished, require_publishable, require_ruled, with_owner,
+    require_ends, require_finished, require_issue_chosen, require_publishable, require_ruled, with_owner,
 )
 
 URL = 'https://github.com/acme/app/issues/7'
@@ -89,17 +89,52 @@ class LeftoversDecisionTest(Refusing):
     def test_the_text_says_what_is_known_and_nothing_of_the_run(self):
         item = entry(why='/w/src/a.py and /w/.sdlc/runs/1/x.log, see http://localhost:3000/trace/9 and @someone or `@decorator`.',
                      steps='Run it.', expected='0', actual='1', impact='A wrong count.', rule='AC1')
-        title, body = leftover_text(item, 'DEM-1', 'abc', [dict(title='Count', why='One too many.', places='')], ['/w'])
+        title, body = leftover_text(item, 'DEM-1', dict(revision='abc'), [dict(title='Count', why='One too many.', places='')], ['/w'], '/me')
         for gone in ('/w/', '.sdlc', 'localhost', ' @someone'):
             self.assertNotIn(gone, body)
         for kept in ('src/a.py', '`@decorator`', '## Steps', '## Expected', '## Actual', '## Impact', '## Rule', '`abc`', 'One too many.'):
             self.assertIn(kept, body)
         self.assertEqual(title, 'Empty lists')
-        title, body = leftover_text(entry(state='UNPROVEN', fix='Run it once.'), 'DEM-1', 'abc', [], [])
+        title, body = leftover_text(entry(state='UNPROVEN', fix='Run it once.'), 'DEM-1', {}, [], [], '/me')
         self.assertTrue(title.startswith('Check: '))
         self.assertIn('is not proven', body)
         self.assertNotIn('What happens', body)
         self.refused('credential_outgoing', require_publishable, 'Token', 'ghp_' + 'a' * 36)
+
+
+    def written(self, text, **changes):
+        fields = {name: text for name in ('title', 'why', 'places', 'fix', 'steps', 'expected', 'actual', 'impact', 'rule')}
+        source = dict(title=text, why=text, places=text)
+        return '\n'.join(leftover_text(entry(**fields), 'DEM-1', {}, [source], ['/srv/w'], '/srv/me'))
+
+    def test_no_field_names_a_machine_or_its_network(self):
+        for private in ('/home/jo/notes/a.txt', '/Users/jo/a.txt', '~/a.txt', '~jo/a.txt', '/tmp/run-1/a.txt', '/var/folders/x/a.txt',
+                        '/root/a.txt', 'file:///home/jo/a.txt', r'C:\Users\jo\a.txt', '/srv/me/other/a.txt', 'http://localhost:3000/trace',
+                        'https://langfuse:3000/trace', 'http://10.0.0.7/x', 'http://192.168.1.4:8080', 'https://git.corp.internal/x',
+                        'http://[::1]:3000/x', 'http://user@172.16.0.2/x', '127.0.0.1:3000/trace', 'localhost:3000'):
+            with self.subTest(private=private):
+                body = self.written(f'see {private} here')
+                for gone in (private, 'jo', 'trace', 'a.txt', 'corp', '3000'):
+                    self.assertNotIn(gone, body)
+                self.assertIn(' here', body)
+        for public in ('src/home/a.py:3', 'https://example.com/home/jo/x', 'https://docs.example.com:8443/a', '1.2.3', './tmp/a',
+                       'localhost', 'GET /users/1'):
+            with self.subTest(public=public):
+                self.assertIn(public, self.written(f'see {public} here'))
+        self.assertIn('see src/a.py here', self.written('see /srv/w/src/a.py here'))
+        self.assertNotIn('secret-side', self.written('see /home/x/w-secret-side/a.py here'))
+
+    def test_a_review_before_the_change_names_no_commit_of_it(self):
+        for inputs, says in ((dict(revision='abc', baseline_revision='base'), 'at `abc`'),
+                             (dict(baseline_revision='base'), 'before the change, on `base`'), ({}, 'before anything was built')):
+            self.assertIn(f'The tests review of ticket, {says}', leftover_text(entry(), 'DEM-1', inputs, [], [], '/me')[1])
+
+    def test_the_public_text_waits_for_the_owner_to_choose_an_issue(self):
+        for item in (entry(state='UNPROVEN'), entry(data_risk=True)):
+            for goes in (None, 'the vault'):
+                self.refused('owner_answer_required', require_issue_chosen, dict(item, goes=goes))
+            require_issue_chosen(dict(item, goes='issue'))
+        require_issue_chosen(dict(entry(), goes=None))
 
 
 class OwnerAnswerDecisionTest(Refusing):

@@ -6,6 +6,7 @@ GitHub repository), the place where the owner keeps it, or a question that is op
 says that a problem was fixed or was never true. Pure.
 """
 import hashlib
+import ipaddress
 import re
 
 from ....core import Failure
@@ -19,8 +20,15 @@ _WHY_NOT_NOW = {
     'LATER': 'The review judged it real, but unlikely in practice or of little harm, so it did not hold the change.',
     'UNPROVEN': 'Nobody has shown that this happens. The review found neither proof nor a contradiction.',
 }
-# Where a run keeps its own files, and local services: neither means anything to a reader of the issue.
-_LOCAL = re.compile(r'(?:https?://(?:localhost|127\.0\.0\.1|\[::1\])[^\s)>\]]*)|(?:[^\s`"\'(<]*\.sdlc/[^\s`"\')>:]*)')
+_END = r'[^\s`"\'()<>\[\],;]*'
+# What means nothing to a reader of the issue, and may say something private: the run's own files, any user's home and
+# temporary folders, and services of this machine or its network.
+_RUN = re.compile(r'[^\s`"\'(<]*\.sdlc/[^\s`"\')>:]*')
+_MACHINE = re.compile(r'(?<![\w.~-])(?:/(?:home|Users|root|tmp|var/tmp|var/folders|private/tmp|private/var|run/user|dev/shm)/'
+                      r'|(?<!/)~[\w-]*/|[A-Za-z]:[\\/]+Users[\\/]+)' + _END)
+_URL = re.compile(r'\b([a-z][a-z0-9+.-]*)://(?:[^\s/@]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#`"\'()<>\[\],;]*)' + _END, re.I)
+_ADDRESS = re.compile(r'(?<![\w./-])(localhost(?=[:/])|\d{1,3}(?:\.\d{1,3}){3})(?![\w-]|\.\d)(?::\d+)?(?:/' + _END + ')?', re.I)
+_PRIVATE_NAMES = ('localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'private', 'home.arpa')
 
 
 def require_ruled(items, unruled):
@@ -99,7 +107,14 @@ def require_end(entry, kind):
     item, end = entry['item'], entry['end']
     if end and end['kind'] != 'owner':
         raise Failure('leftover_ended', f"{item['id']} already has its end: {end['kind']}, {end['at']}")
-    if kind != 'owner' and owner_decides(item) and entry['goes'] != 'issue':
+    if kind != 'owner':
+        require_issue_chosen(entry)
+
+
+def require_issue_chosen(entry):
+    """Refuse the public text or the issue of an item whose place the owner decides, until they chose an issue."""
+    item = entry['item']
+    if owner_decides(item) and entry['goes'] != 'issue':
         why = 'concerns private data, security or lost data' if item['data_risk'] else 'is not proven'
         raise Failure('owner_answer_required', f"{item['id']} {why}: the owner decides where it goes (review answer-request --leftover)")
 
@@ -122,16 +137,46 @@ def leftover_marker(ticket, identity):
     return f"<!-- factory-leftover:{hashlib.sha256(f'{ticket} {identity}'.encode()).hexdigest()[:24]} -->"
 
 
-def _public(text, roots):
-    """Text for a public issue: paths of the repository stay, paths of this machine and of the run go, nobody is notified."""
-    text = _LOCAL.sub('(a file of the review)', text)
+def _private_host(host):
+    host = host.strip('[]').rstrip('.').lower()
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        # A name without a dot is one of this network, as a container's is.
+        return '.' not in host or any(host.endswith(f'.{name}') for name in _PRIVATE_NAMES)
+
+
+def _address(match, host):
+    return '(a local address)' if _private_host(host) else match[0]
+
+
+def _public(text, roots, home):
+    """Text for a public issue: paths of the repository stay, paths and addresses of a machine and of the run go, nobody is
+    notified."""
+    text = _RUN.sub('(a file of the review)', text)
     for root in sorted(roots, key=len, reverse=True):
-        text = text.replace(root + '/', '').replace(root, '.')
+        text = re.sub(r'(?<![\w.~/-])' + re.escape(root) + r'(?:/|(?![\w.-]))', lambda match: '' if match[0].endswith('/') else '.', text)
+    text = _URL.sub(lambda match: '(a local path)' if match[1].lower() == 'file' else _address(match, match[2]), text)
+    text = _MACHINE.sub('(a local path)', text)
+    text = re.sub(re.escape(home.rstrip('/')) + '/' + _END, '(a local path)', text)
+    text = _ADDRESS.sub(lambda match: _address(match, match[1]), text)
     return re.sub(r'(?<![\w`])@(?=\w)', '@\N{ZERO WIDTH SPACE}', text)
 
 
-def leftover_text(entry, ticket, revision, sources, roots):
-    """The issue the factory writes for a leftover: (title, body). sources: the findings behind the item."""
+def _seen(entry, inputs):
+    """Which review left the item, and on what. A review before the change exists has no commit of it to name."""
+    if inputs.get('revision'):
+        at = f"at `{inputs['revision']}`"
+    elif inputs.get('baseline_revision'):
+        at = f"before the change, on `{inputs['baseline_revision']}`"
+    else:
+        at = 'before anything was built'
+    return f"The {entry['gate']} review of {entry['scope']}, {at}"
+
+
+def leftover_text(entry, ticket, inputs, sources, roots, home):
+    """The issue the factory writes for a leftover: (title, body). inputs: what its round bound; sources: the findings behind
+    the item; roots: the folders whose paths become the repository's; home: the user's."""
     item = entry['item']
     unproven = item['state'] == 'UNPROVEN'
     parts = [('What was claimed, and is not proven' if unproven else 'What happens', item['why'])]
@@ -141,9 +186,9 @@ def leftover_text(entry, ticket, revision, sources, roots):
               ('The smallest check that would settle it' if unproven else 'Resolved when', item['fix']),
               ('What the reviewers wrote', '\n\n'.join(f"{source['title']}: {source['why']}" for source in sources)),
               ('Why not now', _WHY_NOT_NOW[item['state']]),
-              ('Seen at', f"The {entry['gate']} review of {entry['scope']}, at `{revision}`")]
-    body = '\n\n'.join(f'## {title}\n\n{_public(text, roots)}' for title, text in parts if text)
-    title = ('Check: ' if unproven else '') + _public(' '.join(item['title'].split()), roots)
+              ('Seen at', _seen(entry, inputs))]
+    body = '\n\n'.join(f'## {title}\n\n{_public(text, roots, home)}' for title, text in parts if text)
+    title = ('Check: ' if unproven else '') + _public(' '.join(item['title'].split()), roots, home)
     return title[:200], f'{body}\n\n{leftover_marker(ticket, item["id"])}\n'
 
 
