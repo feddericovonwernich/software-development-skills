@@ -61,6 +61,17 @@ def render_disposition(record):
     return json.dumps(record, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 
+def parse_answer_request(raw):
+    """What the owner is asked about a checked decision (`owner-answers/requests/<digest>.json`), from its bytes."""
+    try:
+        request = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise Failure('invalid_answer', 'Malformed request to the owner') from exc
+    if not isinstance(request, dict) or not isinstance(request.get('session'), str):
+        raise Failure('invalid_answer', 'Malformed request to the owner')
+    return request
+
+
 def parse_owner_answer(raw, sequence):
     """One event of a delivery's ledger of owner's answers (ADR-051): review rounds granted to a decision at its limit, the
     answer to one OWNER item of a ruling, or where one leftover goes."""

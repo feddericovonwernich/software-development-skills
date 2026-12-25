@@ -5,12 +5,11 @@ closure call this module and decide nothing themselves.
 """
 from pathlib import Path
 
-from . import _durable, _ledger
 from ..core import Failure
 from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_on_route
 from ..delivery.gate import (
     REVIEWERS, carried_gaps, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps,
-    is_checked, latest_seats, owed, parse_owner_answer, pins_ruling, round_answer, standing, technical_digest,
+    is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
 )
 
 
@@ -19,14 +18,9 @@ def ledger(link, root, fields):
     return writer_ledger(link, root, fields['record'])
 
 
-def answers_folder(opened, *, create=False):
-    """The owner's answers of this delivery, append-only and beside its holds: a brief may not change after its handoff."""
-    return _durable._private(Path(opened['delivery_root']) / 'owner-answers', create)
-
-
 def answers(opened):
-    return _ledger.events(answers_folder(opened), parse_owner_answer, Failure(
-        'invalid_answers', "The ledger of the owner's answers is damaged; reconcile it before asking again"))
+    from ._owner_answers import recorded
+    return recorded(opened)
 
 
 def governed(opened, fields):
@@ -276,6 +270,18 @@ def require_settled_checkers(opened, brief):
         if waiting or any(retry.project(root, key)['held'] for key in keys):
             raise Failure('invalid_route', f"The checker of {fields['gate']}/{fields['scope']} has an attempt to settle before "
                                            'this change removes its decision')
+
+
+def require_routed_checker(opened, lanes):
+    """Refuse a reservation for a checker whose decision left the active route: nothing could ever spend it (C3). lanes:
+    the lanes its budget governs."""
+    from ..delivery.ticket import read_brief
+    if not lanes or any(lane['role'] != CHECKER for lane in lanes):
+        return
+    on_route = _routed(read_brief(Path(opened['ticket_run']))[0])
+    if not any(on_route(lane['gate'], lane['scope']) for lane in lanes):
+        raise Failure('invalid_route', "The active route no longer has this checker's decision: a later ruling of the same gate takes "
+                                       'over what it left open')
 
 
 # What a producer is given.

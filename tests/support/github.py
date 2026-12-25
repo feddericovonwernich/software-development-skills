@@ -88,6 +88,15 @@ if parts == ['pulls'] and method == 'POST':
 if parts == ['pulls']:
     branch = query['head'].partition(':')[2]
     answer([shown(pull) for pull in state['pulls'] if pull['branch'] == branch])
+def issue(one):
+    return dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], state=one.get('state', 'open'),
+                body=one['body'], **(dict(pull_request=dict()) if one.get('pull') else dict()))
+
+if parts == ['issues'] and method == 'GET':
+    assert query['state'] == 'all' and query['direction'] == 'desc', query
+    answer([issue(one) for one in reversed(state.get('issues', []))])
+if parts[0] == 'issues' and method == 'GET':
+    answer(issue(next(one for one in state['issues'] if one['number'] == int(parts[1]))))
 if parts[0] == 'pulls':
     pull = next(pull for pull in state['pulls'] if pull['number'] == int(parts[1]))
     if parts[2:] == ['reviews']:
@@ -174,6 +183,13 @@ class GitHubFixture:
         state = self.github()
         state['pulls'][number - 1].update(values)
         self.save_github(state)
+
+    def create_issue(self, body, **values):
+        """An issue somebody creates in the repository: its URL."""
+        issues = self.github().get('issues', [])
+        issues.append(dict(number=len(issues) + 1, body=body, **values))
+        self.set_github(issues=issues)
+        return f'https://github.com/{NAME}/issues/{len(issues)}'
 
     def remote(self, *args):
         return self._hub_git(*args, at=self.hub / f'remotes/{NAME}.git')

@@ -8,6 +8,7 @@ from unittest.mock import patch
 from support.continuity import bind
 from support.execution import authority
 from support.handoff import digest, metadata
+from support import transcripts
 from support.publishing import PublishingFixture
 from verification import processes
 
@@ -102,7 +103,7 @@ class CheckedFixture(PublishingFixture):
         self.git('push', '-q', 'origin', 'HEAD:main', cwd=self.worktree)
         f.head = f.commit_summary('Show all run counts, including zero\n')
         f.retain_inputs()
-        f.review('architecture')
+        self.architecture = f.review('architecture')
         self.numbers, self.attempts, self.producers, self.series = {}, {}, {}, {}
 
     def call(self, *args, **expected):
@@ -115,6 +116,7 @@ class CheckedFixture(PublishingFixture):
     def producing(self, gate, scope='ticket', **expected):
         """A round for a producer of this decision; a refused one takes no number."""
         number = self.number(gate, scope)
+        expected = dict(status=1, **expected) if expected else {}
         made = self.call('round', 'create', self.record, gate, str(number), '--scope', scope, '--decision', 'Produce',
                          '--binding', 'a' * 64, **expected)
         if expected:
@@ -147,9 +149,12 @@ class CheckedFixture(PublishingFixture):
 
     def produce(self, gate, scope='ticket', *, role='author', reasons=None, evidence=None, **fields):
         """An accepted producer attempt on its own round."""
-        path = self.producing(gate, scope)
-        prepared = self.prepare_lane(path, role)
-        entry = evidence or self.reviews.final[1]
+        prepared = self.prepare_lane(self.producing(gate, scope), role)
+        return self.complete(prepared, evidence or self.reviews.final[1], reasons, **fields)
+
+    def complete(self, prepared, entry, reasons=None, **fields):
+        """Publish and accept a producer's outcome."""
+        decision = metadata(prepared['path'])
         source = self.reviews.root / 'fields.json'
         source.write_text(json.dumps(dict(writer=prepared['writer'], status='COMPLETE', evidence=[entry], **fields,
                                           **({'gap_reasons': reasons} if reasons is not None else {}))))
@@ -157,7 +162,7 @@ class CheckedFixture(PublishingFixture):
         self.call('artifact', 'publish', self.record, outcome.relative_to(self.reviews.delivery), '--fields', source,
                   '--body', self.reviews.root / 'body.md')
         self.accepted(prepared)
-        self.producers.setdefault((gate, scope), []).append(outcome)
+        self.producers.setdefault((decision['gate'], decision['scope']), []).append(outcome)
         return prepared
 
     def version_of(self, name):
@@ -180,6 +185,27 @@ class CheckedFixture(PublishingFixture):
         self.produce('tests', role=role, reasons=reasons, evidence=evidence)
         self.evidence, self.last_inputs = evidence, inputs
         return self.open_review('tests', inputs)
+
+    def round_of_code(self):
+        """A code/ticket review round over the approved tests, after an author who built the change."""
+        f = self.reviews
+        test, product = self.last_inputs['artifact'][0], f.root / 'summary'
+        f.rerun('built')  # Evidence of the built candidate, seen by no earlier round.
+        self.evidence, built = f.final[1], product.read_bytes()
+        path = self.producing('code')
+        product.write_text('No summary\n')
+        prepared = self.prepare_lane(path, 'author')
+        product.write_bytes(built)
+        self.complete(prepared, self.evidence)
+        return self.open_review('code', dict(f.final[0], artifact=[f.artifacts[f.head], test], technical_artifact=test['path']))
+
+    def close_checked(self, tests, code, **expected):
+        """Check the closure over the approved rounds of tests and code."""
+        def entry(path):
+            fields = metadata(path)
+            return dict(manifest=fields['manifest'], binding=fields['binding'], path=str(path))
+        self.closing = [self.architecture, entry(tests), dict(entry(code), revision=self.reviews.head)]
+        return self.reviews.check('full', self.closing, **expected)
 
     def verdict(self, path, role, verdict='APPROVED', findings=(), *, prepared=None, accept=True, **expected):
         prepared = prepared or self.prepare_lane(path, role)
@@ -226,6 +252,30 @@ class CheckedFixture(PublishingFixture):
         source.write_text(json.dumps(list(items)))
         self.call('artifact', 'ruling', prepared['dispatch'], '--items', source, '--body', self.reviews.root / 'body.md', **expected)
         return prepared if expected or not accept else self.accepted(prepared)
+
+    def ask_owner(self, *question, **expected):
+        """The form the coordinator shows the owner for a checked decision."""
+        return self.cli('review', 'answer-request', self.record, *question, **expected)
+
+    def ask_item(self, path, identity, text='An empty list counts as zero.', **expected):
+        answer = self.base / 'answer.md'
+        answer.write_text(text)
+        return self.ask_owner(path, '--item', identity, '--answer', answer, **expected)
+
+    def owner_says(self, request, *, approved=True, **expected):
+        """The owner answers the form, and the coordinator records it."""
+        self.calls += 1
+        call = f'call-{self.calls}'
+        transcripts.write(self.session, [transcripts.omp_ask(request['form'], call), transcripts.omp_answer(
+            'review_answer', 'Record this as my answer', approved=approved, call=call)])
+        return self.cli('review', 'answer-apply', self.record, '--request', request['request'], **expected)
+
+    def rejected(self, name, state='BLOCK', **changes):
+        """A round of tests whose ruling gives one item this state."""
+        path = self.round_of_tests(name, role='fixer' if self.producers else 'author')
+        a, _ = self.both(path, a='REQUEST_CHANGES')
+        self.rule(path, [item('T1', state, ref(a), **changes)])
+        return path
 
     def gate(self, path, **expected):
         return self.call('gate', 'check', path, '--binding', metadata(path)['binding'], **expected)

@@ -1,0 +1,132 @@
+"""What a ticket may leave behind, and which end counts (ADR-051). A round that approves holds nothing back, so before this
+a gap or a doubt that did not block was only a line in a review file. These are the rules without a CLI."""
+from pathlib import Path
+import sys
+import unittest
+
+from support.cli import FACTORY
+
+sys.path.insert(0, str(Path(FACTORY).parent))
+from factorylib.core import Failure
+from factorylib.delivery.gate import decided_item, item_subject, owner_answer, rounds_subject
+from factorylib.delivery.ticket import (
+    check_debt_ticket, check_issue, leftover_end, leftover_goes, leftover_marker, leftover_text, leftovers, require_end,
+    require_ends, require_finished, require_publishable, require_ruled, with_owner,
+)
+
+URL = 'https://github.com/acme/app/issues/7'
+
+
+def entry(identity='T1', state='LATER', ruling='r1', **changes):
+    item = dict(dict(id=identity, state=state, title='Empty lists', why='It counts one.', places='a.py:1', fix='Count zero.',
+                     data_risk=False, untestable=False, **{'from': []}), **changes)
+    return dict(gate='tests', scope='ticket', round='x', order=0, ruling=ruling, item=item, carried=False)
+
+
+def answered(goes, ruling='r1', identity='T1'):
+    return dict(kind='leftover', ruling=ruling, item=identity, goes=goes)
+
+
+class Refusing(unittest.TestCase):
+    def refused(self, code, call, *args):
+        with self.assertRaises(Failure) as caught:
+            call(*args)
+        self.assertEqual(caught.exception.code, code)
+        return str(caught.exception)
+
+
+class LeftoversDecisionTest(Refusing):
+    def test_only_a_ruling_ends_a_finding_a_block_or_a_question(self):
+        """N3, B2, P1."""
+        require_ruled([entry()], [])
+        self.assertIn('Lost', self.refused('invalid_closure', require_ruled, [], [dict(title='Lost', gate='tests', scope='plan')]))
+        for state in ('BLOCK', 'OWNER'):
+            self.assertIn('T1', self.refused('invalid_closure', require_ruled, [entry(state=state)], []))
+
+    def test_an_end_holds_for_the_ruling_that_left_the_item(self):
+        """B7: a later ruling that leaves the same item asks for its end again, and names the issue it already has."""
+        filed = leftover_end(entry(), 'issue', URL, 1)
+        self.assertEqual(leftovers([entry()], [filed], [])[0]['end'], dict(kind='issue', at=URL))
+        again, = leftovers([entry(ruling='r2')], [filed], [answered('elsewhere')])
+        self.assertEqual((again['end'], again['filed_before']), (None, URL))
+        self.refused('invalid_closure', require_ends, [again])
+
+    def test_a_question_that_is_open_ends_the_ticket_and_not_the_run(self):
+        """O11, C6."""
+        asked = leftovers([entry()], [leftover_end(entry(), 'owner', 'The text', 1)], [])
+        require_ends(asked)
+        self.assertEqual(len(with_owner(asked)), 1)
+        self.assertIn('T1', self.refused('leftovers_open', require_finished, {'DEM-1': ['T1'], 'DEM-2': []}))
+        require_finished({'DEM-1': []})
+
+    def test_a_real_problem_has_no_other_place_than_an_issue(self):
+        """C6: "don't file" is no end for it."""
+        self.refused('answer_not_due', leftover_goes, entry(), 'nowhere')
+        self.assertEqual(leftover_goes(entry(state='UNPROVEN', fix='Run it.'), ' a  list ')['goes'], 'a list')
+        self.refused('invalid_answer', leftover_goes, entry(state='UNPROVEN'), ' ')
+
+    def test_the_owner_decides_before_an_unproven_or_private_item_is_written_anywhere(self):
+        for item in (entry(state='UNPROVEN'), entry(state='GAP', data_risk=True)):
+            unasked, = leftovers([item], [], [])
+            self.refused('owner_answer_required', require_end, unasked, 'issue')
+            require_end(unasked, 'owner')
+            require_end(leftovers([item], [], [answered('issue')])[0], 'issue')
+            kept, = leftovers([item], [leftover_end(item, 'owner', 'The text', 1)], [answered('the vault')])
+            self.assertEqual(kept['end'], dict(kind='kept', at='the vault'))
+            self.refused('leftover_ended', require_end, kept, 'issue')
+
+    def test_only_an_open_issue_with_the_items_marker_counts(self):
+        marker = leftover_marker('DEM-1', 'T1')
+        found = dict(url=URL, body=f'Text {marker}', state='open', pull_request=False)
+        check_issue(found, URL, marker)
+        for wrong in (dict(body='Text'), dict(state='closed'), dict(pull_request=True), dict(url=URL + '1')):
+            self.refused('leftover_issue', check_issue, dict(found, **wrong), URL, marker)
+        self.assertNotEqual(marker, leftover_marker('DEM-2', 'T1'))
+        self.assertNotIn('DEM', marker)
+        check_debt_ticket(f'Work Type: Tech Debt\n\n{marker}', 'DEM-3', marker)
+        self.refused('leftover_ticket', check_debt_ticket, f'Work Type: Bug\n{marker}', 'DEM-3', marker)
+
+    def test_the_text_says_what_is_known_and_nothing_of_the_run(self):
+        item = entry(why='/w/src/a.py and /w/.sdlc/runs/1/x.log, see http://localhost:3000/trace/9 and @someone or `@decorator`.',
+                     steps='Run it.', expected='0', actual='1', impact='A wrong count.', rule='AC1')
+        title, body = leftover_text(item, 'DEM-1', 'abc', [dict(title='Count', why='One too many.', places='')], ['/w'])
+        for gone in ('/w/', '.sdlc', 'localhost', ' @someone'):
+            self.assertNotIn(gone, body)
+        for kept in ('src/a.py', '`@decorator`', '## Steps', '## Expected', '## Actual', '## Impact', '## Rule', '`abc`', 'One too many.'):
+            self.assertIn(kept, body)
+        self.assertEqual(title, 'Empty lists')
+        title, body = leftover_text(entry(state='UNPROVEN', fix='Run it once.'), 'DEM-1', 'abc', [], [])
+        self.assertTrue(title.startswith('Check: '))
+        self.assertIn('is not proven', body)
+        self.assertNotIn('What happens', body)
+        self.refused('credential_outgoing', require_publishable, 'Token', 'ghp_' + 'a' * 36)
+
+
+class OwnerAnswerDecisionTest(Refusing):
+    def test_rounds_are_granted_only_at_the_limit_of_the_latest_round(self):
+        """O6: also where the rounds that count are from before the rule, which have no answer of their own."""
+        at, below = dict(count=5, allowed=5), dict(count=4, allowed=5)
+        for found in (None, dict(answer='limit')):
+            self.assertEqual(rounds_subject(found, at, 'r5', 'r5', 2)['rounds'], 2)
+        for args in ((None, below, 'r5', 'r5', 2), (dict(answer='check'), at, 'r5', 'r5', 2), (None, at, 'r5', 'r4', 2)):
+            self.refused('answer_not_due', rounds_subject, *args)
+        self.refused('invalid_answer', rounds_subject, None, at, 'r5', 'r5', 0)
+
+    def test_a_decision_answers_only_what_is_the_factorys_to_decide(self):
+        """N5: with an ADR recorded after the question was raised, and never for a data risk."""
+        def found(**changes):
+            return dict(answer='ask', round='r1', unanswered=['T1'], row=dict(rulings=[dict(sha256='s', items=[entry(**changes)['item']])]))
+        decision = dict(number=2, question='Zero?', adr='docs/ADR-1.md', after_rounds=3)
+        event = decided_item(found(state='OWNER'), 'r1', 'T1', decision, 2, 'Text')
+        self.assertEqual((event['ruling'], event['decision']), ('s', 2))
+        self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', decision, 3, 'Text')
+        self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', None, 2, '')
+        self.refused('owner_answer_required', decided_item, found(state='OWNER', data_risk=True), 'r1', 'T1', decision, 2, 'Text')
+        self.refused('answer_not_due', item_subject, found(state='OWNER'), 'r1', 'T2', 'Yes')
+        self.refused('answer_not_due', item_subject, None, 'r1', 'T1', 'Yes')
+        request = dict(item_subject(found(state='OWNER'), 'r1', 'T1', 'Yes'), gate='tests', scope='ticket', round='r1')
+        self.assertEqual(owner_answer(request, 1, 'k', {})['answer'], 'Yes')
+
+
+if __name__ == '__main__':
+    unittest.main()
