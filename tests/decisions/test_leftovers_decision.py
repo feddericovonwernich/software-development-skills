@@ -124,6 +124,39 @@ class LeftoversDecisionTest(Refusing):
         self.assertIn('see src/a.py here', self.written('see /srv/w/src/a.py here'))
         self.assertNotIn('secret-side', self.written('see /home/x/w-secret-side/a.py here'))
 
+    def test_no_part_of_a_path_or_host_stays(self):
+        for private, public in (
+                ('-I/tmp/x -c a.c', '-I(a local path) -c a.c'), ('`-I/tmp/x`', '`-I(a local path)`'), ('/tmp/x | sort', '(a local path) | sort'),
+                ('-L/home/jo/a.so:', '-L(a local path)'), ('--root=/home/jo/a.txt', '--root=(a local path)'),
+                ('-I/srv/w/include', '-Iinclude'), (r'-IC:\Users\jo\a.txt', '-I(a local path)'), ('(/srv/me)', '((a local path))'),
+                ('"/home/jo/My Client/a.txt"', '"(a local path)"'), ("'~/My Client/x'", "'(a local path)'"), ('`/tmp/My Client`', '`(a local path)`'),
+                ('"-I/tmp/My Client/x"', '"-I(a local path)"'), (r'"C:\Users\Jo Client\a"', '"(a local path)"'),
+                ('"file:///home/jo/My Client/x"', '"(a local path)"'), ("'/home/jo/Client's work/x'", "'(a local path)'"),
+                ('"/home/jo/My Client/.sdlc/x/a.log"', '"(a local path)"'), ('/home/jo/My\\ Client/a.txt', '(a local path)'),
+                ('/home/jo/a.py:3 and src/b.py', '(a local path) and src/b.py'), ('(in /tmp/x)', '(in (a local path))'),
+                ('`cat /tmp/x` or', '`cat (a local path)` or'), ('/tmp/x, then', '(a local path), then'),
+                *((host, '(a local address)') for host in (
+                    'db.prod.svc', 'db.prod.svc:5432/app', 'db.prod.svc.cluster.local', 'http://db.prod.svc/x', 'https://a.cluster.local:8443/x',
+                    'nas.lan', 'printer.local:631', 'git.corp.internal/x/y', 'jo@git.corp.internal', '//nas.lan/share', r'\\nas.lan\share', 'GIT.CORP.LAN')),
+                ('-hdb.corp.internal', '(a local address)'), ('--host=db.corp.internal', '--host=(a local address)')):
+            with self.subTest(private=private):
+                text = self.written(f'see {private} here')
+                self.assertIn(f'see {public} here', text)
+                require_publishable('T', text)
+        for public in ('src/app.local', '.env.local', 'settings.local.json', 'threading.local()', 'https://a.local.example.com/x', 'well-known/tmp/x',
+                       'src/tmp/a b', 'a -- b', 'the internal host'):
+            with self.subTest(public=public):
+                self.assertIn(f'see {public} here', self.written(f'see {public} here'))
+
+    def test_a_path_without_a_clear_end_is_refused(self):
+        for unclear in ('/home/jo/My Client/a.txt', '/home/jo/client the secret one', '-I/tmp/x', '"/home/jo/My Client', '/home/jo/a(client)/x', '/home/jo/a,client/x',
+                        r'C:\Users\Jo Client\a.txt', '-I/tmp/My Client/x', 'file:///home/jo/My Client/x', '/home/jo/a.b client/x',
+                        '"cat /home/jo/My Client/x"', 'http://localhost:3000/a,client', '/srv/me/My Client/x', '/home/jo/My Client/.sdlc/x/a.log'):
+            with self.subTest(unclear=unclear):
+                self.refused('path_unclear', require_publishable, 'T', self.written(f'see {unclear} here'))
+        title, body = leftover_text(entry(title='word ' * 38 + '/home/jo/My Client/x'), 'DEM-1', {}, [], [], '/srv/me')
+        self.refused('path_unclear', require_publishable, title, body)
+
     def test_a_review_before_the_change_names_no_commit_of_it(self):
         for inputs, says in ((dict(revision='abc', baseline_revision='base'), 'at `abc`'),
                              (dict(baseline_revision='base'), 'before the change, on `base`'), ({}, 'before anything was built')):

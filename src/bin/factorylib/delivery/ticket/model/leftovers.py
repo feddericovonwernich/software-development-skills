@@ -24,11 +24,16 @@ _END = r'[^\s`"\'()<>\[\],;]*'
 # What means nothing to a reader of the issue, and may say something private: the run's own files, any user's home and
 # temporary folders, and services of this machine or its network.
 _RUN = re.compile(r'[^\s`"\'(<]*\.sdlc/[^\s`"\')>:]*')
-_MACHINE = re.compile(r'(?<![\w.~-])(?:/(?:home|var/home|Users|mnt/[a-z]/Users|root|tmp|var/tmp|var/folders|private/tmp|private/var|run/user|dev/shm)/'
-                      r'|(?<!/)~(?:[A-Za-z_][\w-]*)?/|[A-Za-z]:[\\/]+Users[\\/]+)' + _END)
+_MACHINE = (r'/(?:home|var/home|Users|mnt/[a-z]/Users|root|tmp|var/tmp|var/folders|private/tmp|private/var|run/user|dev/shm)/'
+            r'|(?<!/)~(?:[A-Za-z_][\w-]*)?/|[A-Za-z]:[\\/]+Users[\\/]+')
+_OPTION = r'(?<![\w.~/-])-{1,2}[A-Za-z][\w-]*'  # An option its path is attached to, as in -I/tmp/x.
+_FILE = r'\.[A-Za-z]\w{0,7}(?::\d+(?:-\d+)?)*[.:!?]?$'
 _URL = re.compile(r'\b([a-z][a-z0-9+.-]*)://(?:[^\s/@]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#`"\'()<>\[\],;]*)' + _END, re.I)
 _ADDRESS = re.compile(r'(?<![\w./-])(localhost(?=[:/])|\d{1,3}(?:\.\d{1,3}){3})(?![\w-]|\.\d)(?::\d+)?(?:/' + _END + ')?', re.I)
-_PRIVATE_NAMES = ('localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'private', 'home.arpa')
+_HOST = re.compile(r'(?<![\w./\\-])(?://|\\\\)?(?:[\w.+-]+@)?((?:[\w-]+\.)+(?:svc|local|internal|intranet|lan|home\.arpa))(?![\w(-]|\.\w)'
+                   r'(?:\.(?=[:/]))?(?::\d+)?(?:[/\\]' + _END + ')?', re.I)
+_LOCAL, _UNCLEAR = '(a local path)', '(a local path whose end is not clear)'
+_PRIVATE_NAMES = ('svc', 'localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'private', 'home.arpa')
 
 
 def require_ruled(items, unruled):
@@ -146,19 +151,54 @@ def _private_host(host):
         return '.' not in host or any(host.endswith(f'.{name}') for name in _PRIVATE_NAMES)
 
 
+def _attached(line):
+    """Whether what follows a path or an address on its line belongs to it: punctuation it can hold, and no space."""
+    if line[:1] in tuple(',;'):
+        return bool(line[1:].strip()) and not line[1].isspace()
+    more = line.lstrip('`"\')>]')
+    return bool(more) and (more[0] in '/\\([<' or more[0].isalnum()) and not more[0].isspace()
+
+
+def _rest(match):
+    return match.string[match.end():].partition('\n')[0]
+
+
+def _path(match):
+    """What stands for a path outside quotes. A folder can have a space in its name, so the path ends for certain only with
+    its line, at punctuation, before another option or command, or after a file name that no further path follows."""
+    path, line = match[0], _rest(match)
+    if match.string[:match.start()].endswith(('"', "'", '`')) or _attached(line):
+        return _UNCLEAR  # A closed quotation was replaced as a whole before.
+    if line[:1].isspace() and line.strip():
+        after = line.split()[0]
+        ends = path[-1] in '/:' or re.match(r'--?[A-Za-z]|[|&>]', after) or not re.search(r'[/\\]', after) and (
+            re.search(_FILE, path) or path[-1] in '.!?' and after[0].isupper())
+        if not ends:
+            return _UNCLEAR
+    return _LOCAL
+
+
 def _address(match, host):
-    return '(a local address)' if _private_host(host) else match[0]
+    if not _private_host(host):
+        return match[0]
+    named = re.sub(r'^[\w+.-]+://', '', match[0])
+    return _UNCLEAR if '/' in named and _attached(_rest(match)) else '(a local address)'
 
 
 def _public(text, roots, home):
     """Text for a public issue: paths of the repository stay, paths and addresses of a machine and of the run go, nobody is
     notified."""
+    for root in sorted((root for root in roots if '.sdlc' not in root), key=len, reverse=True):
+        text = re.sub(rf'(?:(?<![\w.~/-])|(?P<option>{_OPTION}))' + re.escape(root) + r'(?:/|(?![\w.-]))',
+                      lambda match: (match['option'] or '') + ('' if match[0].endswith('/') else '.'), text)
+    machine = rf'(?:{_MACHINE}|{re.escape(home.rstrip("/") or "/home")}(?:/|(?![\w-]|\.\w)))'
+    quoted = rf'(?<!\w)(?P<quote>["\'`])(?P<option>{_OPTION}=?)?(?:file://|{machine})(?:(?!(?P=quote)(?!\w)).)*(?P=quote)'
+    text = re.sub(quoted, lambda match: f"{match['quote']}{match['option'] or ''}{_LOCAL}{match['quote']}", text)
     text = _RUN.sub('(a file of the review)', text)
-    for root in sorted(roots, key=len, reverse=True):
-        text = re.sub(r'(?<![\w.~/-])' + re.escape(root) + r'(?:/|(?![\w.-]))', lambda match: '' if match[0].endswith('/') else '.', text)
-    text = _URL.sub(lambda match: '(a local path)' if match[1].lower() == 'file' else _address(match, match[2]), text)
-    text = _MACHINE.sub('(a local path)', text)
-    text = re.sub(re.escape(home.rstrip('/')) + '/' + _END, '(a local path)', text)
+    text = _URL.sub(lambda match: _path(match) if match[1].lower() == 'file' else _address(match, match[2]), text)
+    text = re.sub(rf'(?:(?<![\w.~-])|(?P<option>{_OPTION})){machine}(?:\\ |{_END[:-1]})*',
+                  lambda match: (match['option'] or '') + _path(match), text)
+    text = _HOST.sub(lambda match: _address(match, match[1]), text)
     text = _ADDRESS.sub(lambda match: _address(match, match[1]), text)
     return re.sub(r'(?<![\w`])@(?=\w)', '@\N{ZERO WIDTH SPACE}', text)
 
@@ -189,10 +229,13 @@ def leftover_text(entry, ticket, inputs, sources, roots, home):
               ('Seen at', _seen(entry, inputs))]
     body = '\n\n'.join(f'## {title}\n\n{_public(text, roots, home)}' for title, text in parts if text)
     title = ('Check: ' if unproven else '') + _public(' '.join(item['title'].split()), roots, home)
-    return title[:200], f'{body}\n\n{leftover_marker(ticket, item["id"])}\n'
+    return title if _UNCLEAR in title else title[:200], f'{body}\n\n{leftover_marker(ticket, item["id"])}\n'
 
 
 def require_publishable(title, body):
+    if _UNCLEAR in title + body:
+        raise Failure('path_unclear', 'The text names a path of a machine, and it is not clear where the path ends, so a part of it could '
+                                      'stay: leave this item with the owner (leftover end --with-owner), who decides what may be written')
     kinds = sorted({kind for kind, _ in credentials(f'{title}\n{body}')})
     if kinds:
         raise Failure('credential_outgoing', f"The text holds what looks like a credential ({', '.join(kinds)}): leave this item with "
