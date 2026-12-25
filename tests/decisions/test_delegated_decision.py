@@ -35,7 +35,9 @@ class DelegatedDecisionTest(unittest.TestCase):
         ticket.require_reviewed_decisions(view, {'d', 'x'})
         refuses(self, 'decision_not_reviewed', ticket.require_reviewed_decisions, view, {'x'})
         refuses(self, 'decision_adr_missing', ticket.require_reviewed_decisions, [dict(view[0], sha256=None)], {'x'})
-        self.assertIn('docs/adr-1.md', ticket.decisions_text(view))
+        self.assertIn('Show zero? See `docs/adr-1.md`', ticket.decisions_text(view))
+        ticket.require_complete_adr(view[0], [])
+        refuses(self, 'decision_adr_incomplete', ticket.require_complete_adr, view[0], ['a Context of its own'])
         self.assertEqual((ticket.decisions_text([]), ticket.decisions_text(None)), ('', ''))
 
     def test_the_plan_and_final_reviews_bind_the_intake(self):

@@ -238,9 +238,9 @@ Each entry gives:
 ### domain-packages
 - **Scope:** code
 - **Added:** #101, 2026-12-16
-- **Prevents:** a factorylib module in a package the domain model does not place. Such a package would have no rank, so the import rules could not hold it to the layer order.
-- **Incident:** before #82, `handoffs/`, `review/`, `recovery/` and `integrations/` were lifecycle stages that each imported the others. The migration dissolved them into the aggregates, `cli/` and `runtime/`; this keeps a new stage package from starting the same tangle.
-- **Comply:** put the module in an aggregate (`delivery/<aggregate>/`, `planning/`), in `cli/` or in `runtime/`. A genuinely new package is a design change: add it to the architecture document and to `RANKS` in `guards/rules/code/boundaries.py` first.
+- **Prevents:** a factorylib module in a package the domain model does not place. Such a package would have no rank, so the import rules could not hold it to the layer order. A package facade also cannot re-export the same binding twice.
+- **Incident:** before #82, `handoffs/`, `review/`, `recovery/` and `integrations/` were lifecycle stages that each imported the others. The migration dissolved them into the aggregates, `cli/` and `runtime/`; this keeps a new stage package from starting the same tangle. The RetryBudget facade also repeated four imports from its model (2026-12-24).
+- **Comply:** put the module in an aggregate (`delivery/<aggregate>/`, `planning/`), in `cli/` or in `runtime/`. Import each public binding once in `__init__.py`. A genuinely new package is a design change: add it to the architecture document and to `RANKS` in `guards/rules/code/boundaries.py` first.
 
 ### pure-models
 - **Scope:** code

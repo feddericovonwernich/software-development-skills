@@ -40,8 +40,12 @@ class InterruptedSettlementTest(ReviewFixture):
         self.assertEqual((worker['state'], worker['publication']), ('unknown', 'invalid'))
         self.assertIn('turn is not settled', worker['reason'])
 
-    def replaced(self, **options):
-        self.interrupted(**options)
+    def test_a_reviewer_proven_gone_is_replaced_and_its_verdict_kept(self):
+        self.interrupted()
+        # While another agent uses its pane, nobody can tell that the reviewer is gone.
+        self.observe(self.producer, agent(self.pane, 'other', 'stranger', 'idle', self.root))
+        self.held('waits until whoever uses it now has left it')
+        self.observe(self.producer)
         decision = self.resolve('replace')
         self.assertEqual(decision['restart_reason'], 'pane_lost')
         self.assertEqual(decision['preceding_verdict_digest'], digest(Path(self.launch['verdict'])))
@@ -51,14 +55,18 @@ class InterruptedSettlementTest(ReviewFixture):
         self.reserve(decision)
         self.assertFalse(self.settled.exists())
 
-    def test_a_reviewer_proven_gone_is_replaced_and_its_verdict_kept(self):
-        self.replaced()
-
-    def test_a_reviewer_from_another_boot_is_replaced_and_its_verdict_kept(self):
-        self.replaced(prior_boot=True)
-
-    def test_the_original_writer_cannot_replace_itself(self):
+    def test_a_live_reviewer_holds_until_its_turn_settles_and_never_replaces_itself(self):
         self.interrupted(live=True, gone=False)
+        self.held('the owner checks the recorded pane')
+        self.observe(self.producer)
+        self.held('verifies that process and ends it')
+        self.observe(self.producer, dict(self.reviewer, agent_status='working'))
+        self.resolve('wait')
+        self.observe(self.producer, self.reviewer)
+        self.settled.write_bytes(self.raw)
+        self.assertEqual(self.resolve('continue')['settlement_digest'], digest(self.settled))
+        # Gone before its turn settled, it is replaced by another writer, never by the dispatch that keeps its name.
+        self.settled.unlink()
         self.process.communicate(timeout=5)
         self.observe(self.producer)
         held = self.resolve('hold')
@@ -69,28 +77,9 @@ class InterruptedSettlementTest(ReviewFixture):
         self.assertNotEqual(self.current['writer'], self.launch['name'])
         self.reserve(self.resolve('replace'))
 
-    def test_a_live_reviewer_holds_until_its_turn_settles(self):
-        self.interrupted(live=True, gone=False)
-        self.held('the owner checks the recorded pane')
-        self.observe(self.producer, dict(self.reviewer, agent_status='working'))
-        self.resolve('wait')
-        self.observe(self.producer, self.reviewer)
-        self.settled.write_bytes(self.raw)
-        self.assertEqual(self.resolve('continue')['settlement_digest'], digest(self.settled))
-
-    def test_a_live_process_without_its_pane_holds(self):
-        self.interrupted(live=True, gone=False)
-        self.observe(self.producer)
-        self.held('verifies that process and ends it')
-
     def test_an_unknown_process_holds(self):
         self.interrupted(other_namespace=True, gone=False)
         self.held('resolve from the container or PID namespace it ran in')
-
-    def test_another_agent_in_the_pane_holds(self):
-        self.interrupted()
-        self.observe(self.producer, agent(self.pane, 'other', 'stranger', 'idle', self.root))
-        self.held('waits until whoever uses it now has left it')
 
     def test_an_unsettled_turn_reserves_no_strategy(self):
         # Neither writer is safe to name: the original may settle and continue, or be proven gone and replaced.
@@ -172,10 +161,15 @@ class InterruptedSettlementTest(ReviewFixture):
 
     def replacement(self):
         """The fresh reviewer's native reservation and host, active; another agent then takes the original's pane."""
-        self.interrupted()
+        self.interrupted(prior_boot=True)
         decision = self.resolve('replace')
+        self.assertEqual(self.original(), ('settled', 'accepted'))
+        self.assertEqual(decision['restart_reason'], 'pane_lost')
+        self.assertEqual(decision['preceding_verdict_digest'], digest(Path(self.launch['verdict'])))
+        self.assertNotIn('settlement_digest', decision)
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.reserve(decision)
+        self.assertFalse(self.settled.exists())
         bind(launch['dispatch'], 'w2:p8', 'replacement-session')
         self.next = self.start.parent / 'review-first.1.next.json'
         assignment = {**json.loads(self.start.read_bytes()), **{key: launch[key] for key in (
@@ -204,28 +198,23 @@ class InterruptedSettlementTest(ReviewFixture):
         worker = self.worker()
         return worker['state'], worker['publication']
 
-    def test_a_reserved_replacement_ends_the_question_of_its_predecessor(self):
+    def test_a_replacement_records_the_loss_and_a_late_settlement_is_refused(self):
         # The original was proven gone when it was replaced: a later occupant of its pane does not reopen that.
         launch, assignment = self.replacement()
         self.assertEqual(self.original(), ('settled', 'accepted'))
         with patch.dict(os.environ, self.actor):
-            self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'APPROVED', '--body', self.body,
-                         '--evidence-ref', self.evidence['path'])
+            verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'APPROVED', '--body', self.body,
+                                   '--evidence-ref', self.evidence['path'])
             self.factory('execution', 'release', launch['dispatch'])
         self.assertEqual(self.original(), ('settled', 'accepted'))
         workers = self.factory('continuity', 'delivery', self.record)['workers']
         self.assertEqual([w['publication'] for w in workers if w['dispatch'] == launch['dispatch']], ['ready'])
         # A reservation of another predecessor answers nothing about this one.
+        reserved = self.next.read_bytes()
         for change in (dict(preceding_reservation_digest='a' * 64), dict(restart_from='/other/start.json')):
             self.next.write_bytes(_native({**assignment, **change}))
             self.assertEqual(self.original(), ('unknown', 'invalid'))
-
-    def test_the_replacement_records_the_loss_and_a_late_settlement_is_refused(self):
-        launch, assignment = self.replacement()
-        with patch.dict(os.environ, self.actor):
-            verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'APPROVED', '--body', self.body,
-                                   '--evidence-ref', self.evidence['path'])
-            self.factory('execution', 'release', launch['dispatch'])
+        self.next.write_bytes(reserved)
         host = self.replacement_host
         (self.next.parent / 'review-again.1.settled.json').write_bytes(_native(dict(
             host, assignment=assignment, turn='replacement-turn', hostDigest=digest(Path(str(self.next) + '.host.json')),

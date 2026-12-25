@@ -52,3 +52,8 @@ class BlockerNoteTest(unittest.TestCase):
                                       'Scenario: Export customer records')[0],
                          ['section: Acceptance Criteria (Gherkin)'])
         self.assertEqual(self.changed(notes, notes, type='Bug')[0], ['metadata: type'])
+        self.body = f'Remote sync is out.\n{self.body}'
+        self.assertEqual(self.changed('is out', 'is in')[0], ['section: (before the first section)'])
+        # A note that a label opens ends at the next label; one under a heading keeps the labels in it.
+        self.body = 'Notes:\n- Local\n\nExcludes:\n- Remote sync\n'
+        self.assertEqual(self.changed('Excludes:\n', 'Excludes:\n- Nothing else\n')[0], ['section: Excludes'])

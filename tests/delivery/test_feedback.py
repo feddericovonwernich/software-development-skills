@@ -84,6 +84,17 @@ class FactoryFeedbackTest(unittest.TestCase):
         (real_root / "worker-1.md").write_text("private symlink payload")
         linked_root = self.root / "linked-feedback"
         linked_root.symlink_to(real_root, target_is_directory=True)
+        link = self.root / "assignments-link"
+        link.symlink_to(self.assignments)
+        broken = self.root / "broken.json"
+        broken.write_text("{")
+        for path in (link, real_root, broken):
+            report, _ = self.invoke("feedback", "validate", str(real_root), "--assignments", str(path), status=1)
+            self.assertEqual(report["violations"][0]["code"], "invalid_assignments")
+        for path, code in ((real_root, "invalid_feedback"), (self.assignments, "invalid_feedback_root")):
+            report, output = self.invoke("feedback", "collect", str(path), status=1)
+            self.assertEqual(report["violations"][0]["code"], code)
+            self.assertNotIn("private symlink payload", output)
         report, output = self.invoke("feedback", "collect", str(linked_root), status=1)
         self.assertEqual(report.get("data", {}).get("entries", []), [])
         self.assertTrue(report["violations"])
@@ -95,4 +106,5 @@ class FactoryFeedbackTest(unittest.TestCase):
         (self.feedback / "worker-1.md").symlink_to(outside)
         report, output = self.invoke("feedback", "collect", str(self.feedback), status=1)
         self.assertEqual(report["data"]["entries"], [])
+        self.assertEqual(report["violations"][0]["code"], "unsafe_feedback")
         self.assertNotIn("private linked file", output)

@@ -15,29 +15,13 @@ class ClosureReplayOwnerTest(ClosureFixture):
         final = self.review('final', mode='light', approve=False, reserve=True)
         self.owner_review(ticket, [final], 'light', 'independent')
 
-    def test_tracked_staged_owner_cannot_review_cumulative_evidence(self):
-        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present',
-                     '--staged', '--reason', 'Two boundaries')
-        for revision in (self.base, self.first):
-            text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
-            self.artifacts[revision] = self.retain(revision + '.txt', text)
-        self.review('code', 'cumulative', number=1, violation='invalid_gate')
-        rounds, staged = self.staged_rounds(self.review('architecture'))
-        rounds.append(self.review('code', 'cumulative', number=3, approve=False))
-        self.publish(Path(rounds[-1]['path']), 'fresh-b', self.final[1], reserve=True)
-        self.owner_review(ticket, rounds, 'full', 'contextual-a', **staged)
-
     def test_delivery_owner_requires_implementation_and_replay_even_without_flag(self):
         self.require_owner_replay('DEM-T-001 (intake DEM-R-001)')
-
-    def test_wiki_owner_with_intake_alias_requires_replay(self):
-        self.require_owner_replay('[[tickets-system/demo/tickets/DEM-T-001-run-summary|Replay for DEM-R-001]]')
 
     def test_owner_identity_uses_registered_ticket_targets_not_aliases_or_epics(self):
         _, intake = self.tracked('Delivery', 'DEM-T-002')
         for n, (owner, required) in enumerate((
-                ('[[tickets-system/demo/tickets/DEM-T-001-run-summary|Summary]]', True),
+                ('[[tickets-system/demo/tickets/DEM-T-001-run-summary|Replay for DEM-R-001]]', True),
                 ('[[DEM-T-001-run-summary#DEM-T-002|DEM-T-002]] (epic DEM-E-001)', True),
                 ('[[DEM-T-002-other|DEM-T-001]]', False),
                 ('[[DEM-R-001-intake|DEM-T-001]]', False),
@@ -57,6 +41,7 @@ class ClosureReplayOwnerTest(ClosureFixture):
         for revision in (self.base, self.first):
             text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
             self.artifacts[revision] = self.retain(revision + '.txt', text)
+        self.review('code', 'cumulative', number=1, violation='invalid_gate')
         rounds, staged = self.staged_rounds(self.review('architecture'))
         prior = staged['slice_proofs']['slice-01']['behavior_evidence']
         old_demo = self.retain('slice-demo.log', 'Only nonempty counts replayed')
@@ -69,7 +54,20 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.factory('dispatch', 'prepare', cumulative, 'independent', '--assignment', 'invalid',
                      '--attempt', '1', '--body', self.root / 'body.md',
                      status=1, violation='review_seats')
-        self.approve_round(cumulative, self.final[1], reserve=True)
+        pending = self.factory('dispatch', 'prepare', cumulative, 'fresh-b', '--assignment', 'cumulative-review',
+                               '--attempt', '1', '--body', self.root / 'body.md')
+        launch = self.factory('dispatch', 'inspect', pending['dispatch'])
+        self.assertEqual(launch['scope'], 'cumulative')
+        self.assertNotIn('round_scope', launch)
+        # The ticket's owner never reviews cumulative evidence, not even on a dispatch a former release prepared for it.
+        brief = self.delivery / 'ticket-run.md'
+        pinned = brief.read_bytes()
+        brief.write_bytes(pinned.replace(b'owner: orchestrator\n', f"owner: {pending['writer']}\n".encode()))
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
+                     status=1, violation='review_independence')
+        brief.write_bytes(pinned)
+        self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Reassigned')
+        self.approve_round(cumulative, self.final[1], reserve=True, attempt=2)
         self.gate(rounds[-1])
         self.check('full', rounds, status=1, **staged)
         self.done(ticket, 1)
@@ -84,7 +82,6 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.done(ticket, 1)
         self.final[0]['evidence'].append(replay)
         rounds[-1] = self.review('code', 'cumulative', number=3)
-        brief = self.delivery / 'ticket-run.md'
         before = brief.read_bytes()
         prepared = self.prepare_closure(self.checks)
         brief.write_bytes(before)  # interrupted after publishing, before linking

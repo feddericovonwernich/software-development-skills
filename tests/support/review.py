@@ -149,7 +149,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         self.start.write_bytes(_native(assignment))
         if unstarted:
             return
-        self.claim, self.launch_host = bind(dispatch, self.pane, self.session)
+        self.claim, _ = bind(dispatch, self.pane, self.session)
         boot, namespace, *container = processes.scope().split('/')
         boot = '00000000-0000-4000-8000-000000000001' if prior_boot else boot
         namespace = 'pid:[1]' if other_namespace else namespace

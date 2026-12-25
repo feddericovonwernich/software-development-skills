@@ -34,9 +34,27 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         commits = self.revisions()
         self.assertEqual(self.apply(request), applied)
         self.assertEqual(self.revisions(), commits)
+        self.withdraw('push', ticket=self.ticket)
+        self.assertEqual(self.apply(request), applied)
+        self.withdraw('push')
+        self.apply(request, status=1, violation='permission_stale')
+        self.assertEqual(self.verdict('push'), 'ask')
 
     def test_a_denied_or_different_form_grants_nothing(self):
+        self.cli('permission', 'record', 'demo', status=1, violation='record_missing')
+        body = self.body.read_bytes()
+        self.body.write_text(' \n')
+        self.cli(*self.first_dispatch(), status=1, violation='invalid_source')
+        self.body.write_bytes(body)
+        self.manifest.write_text('{')
+        self.cli(*self.first_dispatch(), status=1, violation='invalid_manifest')
         request = self.request('push')
+        path = _permissions.directory(self.root, 'demo') / 'requests' / (request['request'] + '.json')
+        original = path.read_bytes()
+        path.chmod(0o600)
+        path.write_bytes(original + b'\n')
+        self.apply(request, status=1, violation='permission_request')
+        path.write_bytes(original)
         self.reply(request['form'], approved=False)
         self.apply(request, status=1, violation='reset_denied')
         request = self.request('push')
@@ -44,8 +62,27 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.apply(request, status=1, violation='approval_required')
         self.assertFalse(self.permissions_note.exists())
         self.assertEqual(self.verdict('push'), 'ask')
+        self.permissions_note.symlink_to(self.session)
+        self.request('push', status=1, violation='unsafe_path')
+        self.permissions_note.unlink()
+        self.permissions_note.mkdir()
+        self.request('push', status=1, violation='unsafe_path')
 
     def test_only_the_scheduling_coordinator_grants(self):
+        owner = self.factory.parent / 'owner.lock/owner.json'
+        original = owner.read_bytes()
+        owner.write_text('{')
+        self.cli('continuity', 'factory', self.run_id, status=1, violation='continuity_owner')
+        for change in (dict(pane='bad'), dict(session_id=''), dict(session='relative')):
+            owner.write_text(json.dumps({**json.loads(original), **change}))
+            self.cli('continuity', 'factory', self.run_id, status=1, violation='continuity_owner')
+        owner.write_bytes(original)
+        header = self.session.read_bytes()
+        self.session.unlink()
+        self.request('push', status=1, violation='reset_held')
+        self.session.write_text('not JSON\n')
+        self.request('push', status=1, violation='reset_held')
+        self.session.write_bytes(header)
         request = self.request('push')
         self.reply(request['form'])
         with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='worker'):
@@ -124,14 +161,22 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.request('push')
 
     def test_a_ticket_grant_and_limit_stay_in_the_ledger(self):
+        self.request('push', tickets=[self.ticket, self.ticket], status=1, violation='invalid_permissions')
+        self.cli('permission', 'check', 'push', 'delivery.json', '--ticket', self.ticket, status=2, violation='usage')
         self.request('push', tickets=['DEM-T-009'], status=1)
+        self.cli('permission', 'withdraw', 'demo', 'push', '--ticket', 'DEM-T-009', '--reason', 'Stop', status=1)
+        self.cli('permission', 'check', 'push', 'demo', '--ticket', '../other', status=1, violation='invalid_component')
         self.grant('push', tickets=[self.ticket])
         self.assertFalse(self.permissions_note.exists())
         self.assertEqual([self.verdict('push', ticket=self.ticket), self.verdict('push')], ['allowed', 'ask'])
         self.withdraw('push', ticket=self.ticket)
         self.assertEqual(self.verdict('push', ticket=self.ticket), 'ask')
-        self.grant('push')
+        self.grant('push', 'next-ticket')
         self.assertEqual([self.verdict('push', ticket=self.ticket), self.verdict('push')], ['ask', 'allowed'])
+        tickets = self.permissions_note.parent / 'tickets'
+        other = tickets / 'DEM-T-002-other.md'
+        other.write_text((tickets / 'DEM-T-001-run-summary.md').read_text().replace(self.ticket, 'DEM-T-002'))
+        self.assertEqual(self.allowed('next-ticket', ticket='DEM-T-002')['scope'], 'project')
 
     def test_the_next_ticket_starts_only_from_an_intake_the_owner_confirmed(self):
         intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
@@ -177,8 +222,9 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
 
     def test_the_planning_base_holds_an_intake_when_its_text_is_the_same(self):
         intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
-        self.install_github(self.root)
         original = intake.read_text()
+        self.assertIs(_permissions.on_planning_base(self.base, _confirmations.seen(intake, original.encode())), False)
+        self.install_github(self.root)
         for text, held in ((original, True), (original.replace('Sam and Jo', 'Sam'), True), (original + '\nMore scope.\n', False)):
             seen = _confirmations.seen(intake, text.encode())
             self.assertEqual(_permissions.on_planning_base(self.root, seen), held)
@@ -205,7 +251,23 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.apply(request)
 
     def test_a_tickets_lane_names_its_delivery_and_not_the_project(self):
+        pin = self.cli(*self.pin)
+        record = Path(pin['record'])
+        record.write_text('{}')
+        self.assertEqual(self.cli('continuity', 'factory', self.run_id)['tickets'][0]['state'], 'unknown')
+        record.unlink()
+        self.cli('assignment', 'reserve-ticket', self.factory, self.run_id, self.ticket, '--attempt', '1',
+                 '--digest', pin['dispatch_sha256'])
+        with patch.object(self, 'root', self.worktree):
+            record = self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory,
+                              '--owner', self.orchestrator)['record']
         self.grant('push')
+        self.assertEqual(self.allowed('push', target=record)['answer'], 'allowed')
+        ticket = self.permissions_note.parent / 'tickets/DEM-T-001-run-summary.md'
+        ticket.write_text(ticket.read_text().replace('Role: Delivery', 'Role: Unknown'))
+        self.cli('permission', 'check', 'push', record, status=1, violation='invalid_ticket')
+        ticket.unlink()
+        self.cli('permission', 'check', 'push', record, status=1, violation='invalid_ticket')
         for component in ('ticket_orchestrator', 'worker'):
             with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT=component):
                 self.cli('permission', 'check', 'push', 'demo', status=1, violation='permission_target')
@@ -223,6 +285,9 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
     def test_a_damaged_ledger_allows_nothing(self):
         self.grant('push')
         event = self.root / '.git/software-factory/v1/permissions/demo/event-000001.json'
+        misplaced = event.rename(event.with_name('event-999999.json'))
+        self.cli('permission', 'check', 'push', 'demo', status=1, violation='invalid_permissions')
+        misplaced.rename(event)
         event.chmod(0o600)
         event.write_text(json.dumps(dict(json.loads(event.read_text()), permissions=['new-credentials'])))
         self.cli('permission', 'check', 'push', 'demo', status=1, violation='invalid_permissions')
@@ -243,3 +308,7 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         shown = self.cli('permission', 'form', 'demo', '--request', request['request'])
         self.assertEqual(shown['form'], request['form'])
         self.cli('permission', 'form', 'demo', '--request', 'a' * 64, status=1, violation='permission_request')
+        outside = self.base / 'outside'
+        outside.mkdir()
+        with patch.object(self, 'root', outside):
+            self.cli('permission', 'form', 'demo', '--request', request['request'], status=1, violation='permission_request')

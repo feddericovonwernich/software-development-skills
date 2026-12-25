@@ -18,7 +18,8 @@ from support.cli import FACTORY
 from support.handoff import HandoffFixture, metadata
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.gate import review_obligations, review_status
+from factorylib.cli._review_status import seat
+from factorylib.delivery.gate import obligations_footer, review_obligations, review_status
 
 
 class ReviewStatusDecisionTest(HandoffFixture):
@@ -54,17 +55,13 @@ class ReviewStatusDecisionTest(HandoffFixture):
         # An approved round has nothing left to review.
         self.assertEqual(self.inspect()['reviews'], [])
 
-    def test_a_rejection_needs_its_disposition(self):
-        review = self.review_round('architecture', 'full')
-        self.publish(review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite='ac1-review')
-        status, = self.inspect()['reviews']
-        self.assertEqual(status['rejected'], ['fresh-b'])
-        self.assertEqual((status['next']['action'], status['next']['canBlock']), ('triage', False))
-
     def test_the_packet_states_the_gate_obligations_and_the_artifact_by_digest(self):
         review = self.review_round('architecture', 'full')
         dispatch = Path(self.factory('dispatch', 'prepare', review, 'fresh-b', '--assignment', 'b-1', '--attempt', '1',
                                      '--body', self.root / 'body.md')['dispatch'])
+        item, = metadata(review)['assignments']
+        # Historical ledgers could record submission without a separate launch claim.
+        self.assertEqual(seat(review, dict(item, launch_state='submitted'))['state'], 'active')
         text = dispatch.read_text()
         self.assertIn('## Review obligations', text)
         self.assertIn('Tests and implementation: their own gates decide them.', text)
@@ -89,18 +86,110 @@ class ReviewStatusModelTest(unittest.TestCase):
         facts.update(changes)
         return facts
 
-    def test_tests_obligations_leave_candidate_green_to_the_code_gate(self):
-        obligations = review_obligations('tests', 'slice-01', True, False)
-        self.assertTrue(any('exact predecessor revision' in item for item in obligations['now']))
-        self.assertTrue(any('Candidate GREEN' in item and 'Do not request' in item for item in obligations['later']))
-        self.assertFalse(any('Candidate GREEN' in item for item in obligations['now']))
+    def test_each_decision_states_what_it_decides_now_and_what_it_leaves(self):
+        green, whole, own = 'Candidate GREEN', 'whole-ticket baseline', 'Only slice slice-01'
+        predecessor, checklist = 'exact predecessor revision', 'verifies a checklist'
+        for arguments, now, later in (
+                (('tests', 'slice-01', True, False), {own, predecessor, whole, 'tests express'}, {green}),
+                (('tests', 'ticket', False, False), {'tests express'}, {green}),
+                (('tests', 'plan', True, False), {'staged plan'}, {green.replace('C', 'c')}),
+                (('code', 'slice-01', True, False), {own, green}, {'Whole-ticket acceptance'}),
+                (('code', 'cumulative', True, False), {green}, {'Whole-ticket acceptance'}),
+                (('final', 'ticket', False, True), {checklist, 'whole ticket'}, set())):
+            with self.subTest(arguments=arguments):
+                obligations = review_obligations(*arguments)
+                stated = '\n'.join(obligations['now'])
+                phrases = {green, whole, own, predecessor, checklist, 'staged plan', 'tests express', 'whole ticket'}
+                self.assertEqual({phrase for phrase in phrases if phrase in stated}, now)
+                self.assertIn('technical artifact by its role and digest', stated)
+                self.assertEqual({phrase for phrase in later if any(phrase in item for item in obligations['later'])}, later)
+                if green in later:
+                    self.assertTrue(any(green in item and 'Do not request' in item for item in obligations['later']))
+                self.assertEqual('Not this decision:' in obligations_footer(obligations), bool(later))
 
     def test_preflight_before_seats(self):
         finding = dict(code='proof_missing', field='proof', reason='', remedy='rebind', candidates=[])
         status = review_status(self.facts(preflight=dict(ready=False, findings=[finding])))
-        self.assertEqual((status['next']['action'], status['next']['command'][:2]), ('rebind', ['round', 'create']))
+        self.assertEqual((status['next']['action'], status['next']['command']), (
+            'rebind', ['round', 'create', 'layout.json', 'tests', '4', '--scope', 'slice-01']))
 
-    def test_only_the_review_budget_escalates_a_review(self):
+    def test_the_next_step_follows_the_seats(self):
+        approved = dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1)
+        waiting = dict(assignment='b', attempt=2, dispatch='b.md')
+        route = dict(action='request_decision', reason='Confirm.', canBlock=True)
+        for name, changes, expected in (
+                ('settled', dict(seats={'contextual-a': approved, 'fresh-b': dict(waiting, state='settled')}),
+                 ('prepare', 'coordinator')),
+                ('prepared', dict(seats={'contextual-a': approved, 'fresh-b': dict(waiting, state='prepared')}),
+                 ('launch', 'coordinator')),
+                ('active', dict(seats={'contextual-a': approved, 'fresh-b': dict(waiting, state='active')}),
+                 ('await', 'reviewer')),
+                # A verdict counts once it is accepted.
+                ('submitted', dict(seats={'contextual-a': approved, 'fresh-b': dict(
+                    waiting, state='submitted', verdict='REQUEST_CHANGES')}), ('accept', 'coordinator')),
+                ('fresh rejection before A', dict(seats={'fresh-b': dict(approved, verdict='REQUEST_CHANGES')}),
+                 ('triage', 'coordinator')),
+                ('rejected', dict(seats={'contextual-a': approved, 'fresh-b': dict(approved, verdict='BLOCKED')}),
+                 ('triage', 'coordinator')),
+                ('approved seats of a round its check refuses', dict(seats={
+                    'contextual-a': approved, 'fresh-b': approved}), ('reconcile', 'coordinator')),
+                ('historical reviewer', dict(route=route), ('request_decision', 'owner')),
+                ('historical reviewer under a held dispute', dict(route=dict(route, action='hold'), disputeBound=True),
+                 ('hold', 'coordinator')),
+                ('unknown effect under a held dispute', dict(effects_unknown=True, disputeBound=True),
+                 ('hold', 'coordinator'))):
+            with self.subTest(name):
+                status = review_status(self.facts(**changes))
+                step = status['next']
+                self.assertEqual((step['action'], step['actor']), expected)
+                if expected[0] == 'triage':
+                    self.assertEqual((status['rejected'], step['canBlock']), (['fresh-b'], False))
+        seats = {'contextual-a': approved, 'fresh-b': approved}
+        refused = dict(approved=False, failure=dict(message='Reviewers must be distinct'))
+        self.assertIn('Reviewers must be distinct', review_status(self.facts(seats=seats, approval=refused))['next']['reason'])
+
+    def test_a_held_series_holds_only_its_own_seat(self):
+        held = dict(self.facts()['retry'], seriesHeld='missing native settlement')
+        step = review_status(self.facts(held))['next']
+        self.assertEqual((step['action'], step['command'][3]), ('prepare', 'fresh-b'))
+        self.assertIn('contextual-a waits: missing native settlement', step['reason'])
+        seats = {'fresh-b': dict(state='active', assignment='b', attempt=1)}
+        self.assertEqual(review_status(self.facts(held, seats=seats))['next']['action'], 'reconcile')
+        # A seat never dispatched has no budget yet: its command leaves the prerequisite to name.
+        facts = self.facts()
+        facts['budgets']['contextual-a'] = dict(prerequisite=None, retry=None)
+        step = review_status(facts)['next']
+        self.assertEqual(step['action'], 'prepare')
+        self.assertNotIn('waits', step['reason'])
+        self.assertIn('PREREQUISITE', step['command'])
+
+    def test_a_lane_stops_only_while_its_own_budget_does(self):
+        route = dict(round='round.md', action='prepare', canBlock=False, attempt=2, writer='context', reason='Settled.')
+        stale = dict(dispatch='a.md', round='round-02/round.md', assignment='a-2', attempt=2)
+        spent = dict(exhausted=False, haltEquivalent=True, held=False, unknown=False, actions=['repair', 'ask'],
+                     reservable=False, strategiesUsed=1)
+        for name, change, action in (
+                ('spent', {}, 'exhausted'), ('not halted', {'haltEquivalent': False}, 'prepare'),
+                ('a strategy reserved', {'held': True}, 'prepare'),
+                ('not halted, on a held series', {'haltEquivalent': False, 'reservable': None}, 'prepare'),
+                ('a strategy reserved, on a held series', {'held': True, 'reservable': None}, 'prepare'),
+                ('halted, on a held series', {'reservable': None}, 'reconcile'),
+                ('verified progress', {'exhausted': True, 'resolvedProgress': True}, 'prepare'),
+                ('exhausted by its own unrecorded attempt', {'exhausted': True, 'staleAttempt': stale}, 'exhausted')):
+            with self.subTest(name):
+                self.assertEqual(review_status(self.facts(dict(spent, **change), route=route))['next']['action'], action)
+        # A lane whose budget offers no strategy to reserve still has its other actions.
+        halted = {key: value for key, value in spent.items() if key != 'reservable'}
+        seats = {'contextual-a': dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1)}
+        self.assertEqual(review_status(self.facts(halted, 'fresh-b', seats=seats))['next']['action'], 'retry')
+        # A route for A does not make B's rereview A's.
+        rereview = dict(action='rereview', actor='coordinator', canBlock=False, reason='Disputed.',
+                        command=['dispatch', 'prepare', 'round.md', 'fresh-b', '--attempt', '2'])
+        seats = {'fresh-b': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='b', attempt=1)}
+        self.assertEqual(review_status(self.facts(spent, route=route, seats=seats, rejection=rereview))['next']['action'],
+                         'rereview')
+
+    def test_only_the_seats_own_budget_escalates_its_review(self):
         exhausted = dict(exhausted=True, haltEquivalent=True, held=False, unknown=False, actions=['ask', 'exhausted'])
         status = review_status(self.facts(exhausted))
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
@@ -120,23 +209,20 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual((shared['action'], shared['canBlock']), ('exhausted', True))
         self.assertFalse({'resetAction', 'lane'} & shared.keys())
         self.assertIn('no reset renews it', shared['reason'])
+        # ADR-035: B's exhausted budget does not hold A's dispatch, only its own.
+        self.assertEqual(review_status(self.facts(exhausted, 'fresh-b'))['next']['action'], 'prepare')
+        seats = {'contextual-a': dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1)}
+        step = review_status(self.facts(exhausted, 'fresh-b', seats=seats))['next']
+        self.assertEqual(step['action'], 'exhausted')
+        self.assertIn('slice-01-review-b', step['reason'])
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
         self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
-        self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
+        # The prepare command names the seat's own prerequisite.
+        step = review_status(self.facts())['next']
+        self.assertEqual(step['action'], 'prepare')
+        self.assertIn('slice-01-review-a', step['command'])
         held = review_status(self.facts(effects_unknown=True))['next']
         self.assertEqual((held['action'], held['canBlock']), ('hold', True))
-
-    def test_each_reviewer_is_held_only_by_its_own_budget(self):
-        # ADR-035: B's exhausted budget does not hold A's dispatch, and the reverse.
-        exhausted = dict(exhausted=True, haltEquivalent=True, held=False, unknown=False, actions=['ask', 'exhausted'])
-        self.assertEqual(review_status(self.facts(exhausted, 'fresh-b'))['next']['action'], 'prepare')
-        self.assertEqual(review_status(self.facts(exhausted, 'contextual-a'))['next']['action'], 'exhausted')
-        seats = {'contextual-a': dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1)}
-        status = review_status(self.facts(exhausted, 'fresh-b', seats=seats))
-        self.assertEqual(status['next']['action'], 'exhausted')
-        self.assertIn('slice-01-review-b', status['next']['reason'])
-        # The prepare command names the seat's own prerequisite.
-        self.assertIn('slice-01-review-a', review_status(self.facts())['next']['command'])
 
     def test_a_continuing_reviewer_that_spent_its_strategy_goes_to_the_owner(self):
         # A's budget is halted, its strategy is spent, and its capability slot cannot reach the continuing original.
@@ -200,5 +286,6 @@ class ReviewStatusModelTest(unittest.TestCase):
         held = review_status(self.facts(spent, route=hold, disputeBound=True))['next']
         self.assertEqual((held['action'], held['actor']), ('adjudicate', 'owner'))
         correct = dict(rereview, action='correct', command=None)
-        self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=correct, disputeBound=True))['next'][
-            'action'], 'correct')
+        for under in (None, hold):
+            corrected = self.facts(spent, route=under, seats=seats, rejection=correct, disputeBound=True)
+            self.assertEqual(review_status(corrected)['next']['action'], 'correct')

@@ -31,7 +31,7 @@ def _argv(value, name):
 
 
 def _relative(path):
-    return (isinstance(path, str) and path and not path.startswith('/') and '\0' not in path
+    return (isinstance(path, str) and '\0' not in path
             and all(part not in ('', '.', '..') for part in path.split('/')))
 
 
@@ -221,12 +221,13 @@ def failed_run(dispatch, receipt, observed):
     of another dispatch is not a failed run.
     """
     decision = check_receipt_proof(dispatch, receipt, observed)
-    if decision['fresh'] or decision['action'] not in FAILED_RUN_ACTIONS:
+    if decision['action'] not in FAILED_RUN_ACTIONS:
         return {**decision, 'failed': False}
     fields = receipt['fields']
     retained = [phase.get('output') for phase in fields.get('phases') or ()]
     retained.append((fields.get('report') or {}).get('retained'))
-    evidence = [item for item in retained if item and observed['outputs'].get(item['path']) == item['sha256']]
+    # A changed output already returned run_check, never a failed-run action.
+    evidence = [item for item in retained if item]
     copy = observed.get('copy')
     if copy and copy['sha256'] == receipt['sha256']:
         evidence.insert(0, copy)

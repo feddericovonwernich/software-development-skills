@@ -7,7 +7,8 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.ticket import (
-    base_problem, held_restart, kept_start, names_restart, require_bound_start, require_preserved_refs, restart_basis, standing_restart,
+    base_problem, held_restart, kept_start, names_restart, next_restart_state, require_bound_start, require_preserved_refs, require_restarted,
+    restart_basis, restart_event_valid, standing_restart,
 )
 
 PLACE = ('run', '/planning')
@@ -20,6 +21,37 @@ def state(kind, **fields):
 
 
 class RestartModelTest(unittest.TestCase):
+    def test_which_event_may_follow_another(self):
+        def valid(event, current, name='000002-e.json'):
+            return restart_event_valid(event, current, name, 'e', 2, 'T-1')
+
+        def event(kind, **fields):
+            return dict(dict(kind=kind, ticket='T-1', previous='d', restart='r', recovery=None), **fields)
+        for before, kind, fields, legal in (
+                (None, 'left', dict(previous=None), True), (None, 'restart', dict(previous=None), True), (None, 'restored', dict(previous=None), False),
+                ('left', 'restart', {}, True), ('left', 'started', {}, False), ('restart', 'restored', {}, True), ('restored', 'started', {}, True),
+                ('started', 'started', {}, True), ('started', 'left', {}, False),
+                # A second restart needs a newer recovery, or replaces the one before it.
+                ('started', 'restart', {}, False), ('started', 'restart', dict(recovery='n'), True), ('restored', 'restart', dict(replaces='r'), True),
+                ('restored', 'restart', dict(replaces='q'), False),
+                ('restart', 'restored', dict(restart='q'), False), ('restored', 'started', dict(restart='q'), False),
+                ('left', 'restart', dict(previous='c'), False), ('left', 'restart', dict(ticket='T-2'), False)):
+            with self.subTest(before=before, kind=kind, fields=fields):
+                self.assertIs(valid(event(kind, **fields), before and state(before)), legal)
+        for name in ('000001-e.json', '000002-f.json'):
+            self.assertFalse(valid(event('restart'), state('left'), name))
+
+    def test_the_state_keeps_what_was_decided_and_every_old_branch(self):
+        left = next_restart_state(None, dict(kind='left', branches=[['b', '2']]), 'one')
+        self.assertEqual((left['digest'], left['old'], left['decided'], left['restart']), ('one', [('b', '2')], None, None))
+        decided = dict(kind='restart', head='c', branches=[['a', '1'], ['b', '2']])
+        restart = next_restart_state(left, decided, 'two')
+        self.assertEqual((restart['old'], restart['decided'], restart['restart']), ([('a', '1'), ('b', '2')], decided, 'two'))
+        restored = next_restart_state(restart, dict(kind='restored', restart='two'), 'three')
+        self.assertEqual((restored['digest'], restored['old'], restored['decided'], restored['restart']),
+                         ('three', restart['old'], decided, 'two'))
+        self.assertEqual(next_restart_state(restored, dict(decided, head='e'), 'four')['decided']['head'], 'e')
+
     def test_what_holds_a_ticket_and_what_lets_it_start(self):
         for kind, place, recovered, held in (
                 (None, PLACE, False, False), ('left', PLACE, False, True), ('left', PLACE, True, True),
@@ -28,6 +60,9 @@ class RestartModelTest(unittest.TestCase):
                 ('started', ('other', '/planning'), True, False)):  # An orphan again: recovery answers.
             with self.subTest(kind=kind, place=place, recovered=recovered):
                 self.assertEqual(bool(held_restart(kind and state(kind), *place, recovered=recovered)), held)
+        require_restarted(None, *PLACE, recovered=False, standalone=True)
+        with self.assertRaisesRegex(Failure, 'starts from a coordinator'):
+            require_restarted(state('restored'), *PLACE, recovered=False, standalone=True)
 
     def test_a_start_that_nothing_is_left_of_and_a_restart_elsewhere(self):
         def standing(kind, contains=True, used=True):
@@ -35,7 +70,9 @@ class RestartModelTest(unittest.TestCase):
         self.assertEqual(standing('started')['kind'], 'started')
         self.assertEqual(standing('started', used=False)['kind'], 'restored')
         self.assertTrue(held_restart(standing('started', contains=False, used=False), *PLACE, recovered=True))
-        self.assertFalse(held_restart(standing('started', contains=False), *PLACE, recovered=True))
+        self.assertFalse(held_restart(standing('started', contains=False), *PLACE, recovered=False))  # Its own dispatch holds the commit.
+        self.assertEqual(standing('restart', used=False)['kind'], 'restart')
+        self.assertEqual(standing_restart(state('left', decided=None), contains=None, used=None)['kind'], 'left')
         self.assertIsNone(standing_restart(None, contains=None, used=None))
         for place in (PLACE, ('later', '/else')):
             with self.subTest(place=place):
@@ -45,7 +82,9 @@ class RestartModelTest(unittest.TestCase):
 
     def test_a_dispatch_names_the_restart_and_its_commit(self):
         fields = dict(run='run', restart='r', base_revision='a' * 40)
-        self.assertEqual(names_restart(state('started'), *PLACE), 'r')
+        for kind, place, named in ((None, PLACE, None), ('left', PLACE, None), ('restart', PLACE, None), ('restored', ('other', '/else'), 'r'),
+                                   ('started', PLACE, 'r'), ('started', ('other', '/planning'), None)):
+            self.assertEqual(names_restart(kind and state(kind), *place), named)
         require_bound_start(fields, state('started'), '/planning')
         require_bound_start(dict(run='run'), None, '/planning')
         for wrong in (dict(fields, restart='x'), dict(run='run', restart='r'), dict(run='run'), dict(fields, base_revision='main')):
@@ -67,11 +106,15 @@ class RestartModelTest(unittest.TestCase):
         def basis(current, recovery, successor=False, statements=STATEMENTS, traces=()):
             return restart_basis(current, recovery, lambda: list(traces), successor=successor, authorized={}, statements=statements)
         self.assertEqual(basis(None, dict(state='retired', digest='n'), statements={}), dict(recovery='n', left=None))
+        self.assertEqual(basis(None, None), dict(STATEMENTS, recovery=None, left=None))
         self.assertEqual(basis(state('left'), None)['left'], 'd')
+        for kind, earlier in (('started', 'm'), ('restored', 'n')):  # A recovery counts once a start has used it up.
+            self.assertEqual(basis(state(kind, decided=dict(recovery=earlier)), dict(state='retired', digest='n'))['recovery'], 'n')
         adopted = dict(state='adopted', digest='n', successor='s')
         self.assertEqual(basis(state('restored', elsewhere=True), adopted, successor=True), dict(recovery='n', left=None))
         for current, recovery, options in (
-                (None, dict(state='preserved', digest='n'), {}), (None, adopted, {}),
+                (None, dict(state='preserved', digest='n'), {}), (None, adopted, {}), (None, adopted, dict(successor=True)),
+                (state('restored', elsewhere=True), dict(state='preserved', digest='n'), dict(successor=True)),
                 (state('restored'), adopted, dict(successor=True)), (state('restored', elsewhere=True), adopted, {}),
                 (state('started'), None, {}), (state('started', decided=dict(recovery='n')), dict(state='retired', digest='n'), {}),
                 (None, None, dict(traces=['run x'])), (state('left'), None, dict(traces=['run x'])),

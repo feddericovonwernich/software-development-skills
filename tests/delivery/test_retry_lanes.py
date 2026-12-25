@@ -7,7 +7,7 @@ from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
-from factorylib.delivery.retry import check_governs, check_reserved_seat, check_review_budget, governed_rows
+from factorylib.delivery.retry import check_governs, check_reserved_seat, check_review_budget, governed, governed_rows
 
 
 class Refusal:
@@ -27,7 +27,7 @@ SEATS = {('code', 'contextual-a'): 'reviewerA', ('tests', 'contextual-a'): 'revi
          ('code', 'fresh-b'): 'reviewerB', ('tests', 'fresh-b'): 'reviewerB',
          ('architecture', 'contextual-a'): 'architectureReviewerA', ('architecture', 'fresh-b'): 'architectureReviewerB',
          ('code', 'author'): 'worker', ('code', 'fixer'): 'worker', ('code', 'independent'): 'reviewerA',
-         ('tests', 'fixer'): 'worker'}
+         ('tests', 'fixer'): 'worker', ('architecture', 'fixer'): 'worker'}
 seat_of = lambda gate, role: SEATS[gate, role]
 
 
@@ -63,6 +63,8 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
         # A legacy lane that changed prerequisite keeps its latest.
         self.check(A, 'a-2', self.rows((*A, 'a'), (*A, 'a-2')))
         self.refused('prerequisite_switched', self.check, A, 'a', self.rows((*A, 'a'), (*A, 'a-2')))
+        # A registration from before prerequisites moves no lane.
+        self.check(A, 'a', self.rows((*A, 'a'), (*A, None)))
         # Another decision's lane of the same role is another lane.
         self.check(('code', 'slice-02', 'contextual-a'), 'a-3', self.rows((*A, 'a')))
 
@@ -73,6 +75,8 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
             self.check(lane, 'p', shared)
         # Its producers' objective keeps its repair roles (astra round 6).
         self.check(('code', 'slice-01', 'fixer'), 'p', shared)
+        self.assertEqual(governed(shared), dict(lanes=['author', 'contextual-a', 'fresh-b'],
+                                                governs=[dict(gate='code', scope='slice-01')]))
         # It takes no new lane of another decision.
         self.refused('prerequisite_shared', self.check, ('tests', 'slice-01', 'contextual-a'), 'p', shared)
         self.refused('prerequisite_shared', self.check, ('tests', 'slice-01', 'fixer'), 'p', shared)
@@ -94,6 +98,9 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
                      reserved_seat='architectureReviewerB', pending=lambda key: key == 'q')
         self.check(B, 'p', self.rows((*A, 'p'), (*B, 'p'), (*B, 'q')), reserved_seat='architectureReviewerB',
                    pending=lambda key: key == 'p')
+        # A producer has no budget of its own to settle first.
+        fixer = ('architecture', 'ticket', 'fixer')
+        self.check(fixer, 'p', self.rows((*A, 'p'), (*fixer, 'q')), reserved_seat='worker', pending=lambda key: True)
         # Without that reservation, B stays on Q.
         self.refused('prerequisite_switched', self.check, B, 'p', self.rows((*A, 'p'), (*B, 'p'), (*B, 'q')))
         # Never on an unstructured key, which governs no lane: a fresh key cannot carry a lane off its budget.
@@ -159,6 +166,9 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
         original = [row(7, 'contextual-a', prerequisite=None)]
         self.check('reviewerA', original)
         self.refused('upgrade_not_allowed', self.check, 'reviewerA', original, {('code', 'ticket')})
+        # Only a contextual reviewer's own seat asks its series.
+        for seat, role in (('worker', 'contextual-a'), ('reviewerB', 'fresh-b')):
+            self.assertEqual(self.check(seat, [row(7, role, prerequisite=None)], {('code', 'ticket')}), [])
 
 
 if __name__ == '__main__':

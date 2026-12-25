@@ -163,13 +163,12 @@ class FactorySandboxTest(unittest.TestCase):
     def test_no_keys_are_issued_that_the_factory_could_not_use(self):
         self.assertEqual(self.telemetry(unreachable=True, fails='nothing answers inside the container'), [[]])
 
-    def test_nothing_is_written_when_langfuse_issues_no_keys(self):
-        self.telemetry('--replace', held=HELD, broken=True, fails='software-factory-langfuse issue failed')
-        self.assertEqual(self.file.read_text(), HELD)
-
-    def test_new_keys_that_do_not_work_from_the_factory_do_not_replace_its_own(self):
-        self.telemetry('--replace', held=HELD, projects={'pk-new:sk-new': None}, fails='does not accept the new credentials')
-        self.assertEqual(self.file.read_text(), HELD)
+    def test_failed_issuance_or_unusable_replacement_keeps_the_original_keys(self):
+        for options, reason in ((dict(broken=True), 'software-factory-langfuse issue failed'),
+                                (dict(projects={'pk-new:sk-new': None}), 'does not accept the new credentials')):
+            with self.subTest(reason=reason):
+                self.telemetry('--replace', held=HELD, fails=reason, **options)
+                self.assertEqual(self.file.read_text(), HELD)
 
     def test_only_a_running_factory_alone_in_its_labelled_network_is_connected(self):
         own = {'software-factory.factory': FACTORY}

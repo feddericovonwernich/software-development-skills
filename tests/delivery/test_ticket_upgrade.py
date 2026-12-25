@@ -27,12 +27,15 @@ class UpgradeTest(unittest.TestCase):
     def test_history_consistency(self):
         pane = lambda value: value.startswith('w')  # noqa: E731
         model.check_upgrade_reservation(self.RESERVATION, None, self.BINDING, pane)
-        for changed in (dict(previous='x'), dict(execution_id='f'), dict(build='b'), dict(session={}), dict(pane='p')):
+        for changed in (dict(previous='x'), dict(execution_id='f'), dict(build='b'), dict(build=None), dict(session=None),
+                        dict(session={}), dict(pane=None), dict(pane='p')):
             with self.subTest(changed=changed):
                 refuses(self, 'upgrade_held', model.check_upgrade_reservation, {**self.RESERVATION, **changed}, None,
                         self.BINDING, pane)
-        model.check_upgrade_receipt(self.RECEIPT, DIGEST, self.RESERVATION)
-        for changed in (dict(upgrade_sha256='b'), dict(pane='w1:p3'), dict(instance=''), dict(session=dict(id='t', path='/f'))):
+        for session in (dict(id='s'), dict(id='s', path='/f')):
+            model.check_upgrade_receipt(self.RECEIPT, DIGEST, dict(self.RESERVATION, session=session))
+        for changed in (dict(upgrade_sha256='b'), dict(pane='w1:p3'), dict(build='sha256:c'), dict(instance=''), dict(session=None),
+                        dict(session=dict(id='s')), dict(session=dict(id='t', path='/f'))):
             with self.subTest(changed=changed):
                 refuses(self, 'upgrade_held', model.check_upgrade_receipt, {**self.RECEIPT, **changed}, DIGEST,
                         self.RESERVATION)
@@ -57,7 +60,15 @@ class UpgradeTest(unittest.TestCase):
     def test_attach(self):
         session = dict(id='s', path='/f')
         args = ('ticket_orchestrator', DIGEST, 'i', '/w', '/w', session)
-        model.require_attachable(self.current(), *args, caller=lambda: 'w1:p2', matches=lambda: True)
+        for reserved in (dict(id='s'), session):
+            model.require_attachable(self.current(reservation=dict(self.RESERVATION, session=reserved)), *args,
+                                     caller=lambda: 'w1:p2', matches=lambda: True)
+        for current, token, instance in ((None, DIGEST, 'i'), (self.current(), 'b', 'i'), (self.current(), DIGEST, '')):
+            with self.subTest(current=current, token=token, instance=instance):
+                refuses(self, 'upgrade_held', model.require_attachable, current, 'ticket_orchestrator', token, instance, '/w', '/w', session,
+                        caller=lambda: 'w1:p2', matches=lambda: True)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(), *args[:5], dict(session, id='t'),
+                caller=lambda: 'w1:p2', matches=lambda: True)
         refuses(self, 'upgrade_held', model.require_attachable, self.current(receipt=self.RECEIPT), *args,
                 caller=never, matches=never)
         refuses(self, 'upgrade_held', model.require_attachable, self.current(), 'worker', *args[1:],
@@ -72,7 +83,8 @@ class UpgradeTest(unittest.TestCase):
                          dict(upgrade_sha256=DIGEST, pane='w1:p2', session=session, instance='i', build='sha256:b'))
 
     def test_plan(self):
-        model.require_native_owner(dict(session_id='s'))
+        for owner in (dict(session_id='s'), dict(session='/s')):
+            model.require_native_owner(owner)
         refuses(self, 'upgrade_held', model.require_native_owner, dict(pane='w1:p1'))
         model.require_upgrade_pin([dict(dispatch='/d')], '/d')
         for history in ([], [dict(dispatch='/e')], [dict(dispatch='/d', handoff={})]):
@@ -80,7 +92,8 @@ class UpgradeTest(unittest.TestCase):
                 refuses(self, 'upgrade_held', model.require_upgrade_pin, history, '/d')
         model.require_original_host(dict(id=self.UUID), lambda: 'sha256:b', never)
         model.require_original_host(dict(id=self.UUID, path='/f'), lambda: 'sha256:b', lambda: True)
-        refuses(self, 'upgrade_held', model.require_original_host, None, never, never)
+        for session in (None, dict(path='/f')):
+            refuses(self, 'upgrade_held', model.require_original_host, session, never, never)
         refuses(self, 'upgrade_held', model.require_original_host, dict(id=self.UUID), lambda: 'unknown', never)
         refuses(self, 'upgrade_held', model.require_original_host, dict(id='s'), lambda: 'sha256:b', never)
         refuses(self, 'upgrade_held', model.require_original_host, dict(id=self.UUID, path='/f'), lambda: 'sha256:b',
@@ -99,7 +112,8 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(model.upgrade_action(None, 'idle', SETTLED, {})[0], 'stop_required')
         self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}), ('prompt', None))
         self.assertEqual(model.upgrade_action(None, 'missing', SETTLED, {}), ('resume', None))
-        self.assertEqual(model.upgrade_action(self.current(), 'missing', SETTLED, {'w1:p9': {}}), ('resume', None))
+        for startup in (self.current(), received):
+            self.assertEqual(model.upgrade_action(startup, 'missing', SETTLED, {'w1:p9': {}}), ('resume', None))
         refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'missing', SETTLED, {'w1:p2': {}})
         refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'idle', SETTLED, {})
         model.require_prompt_target(received, 'w1:p2', 'idle', lambda: ('idle', 'w1:p2'))

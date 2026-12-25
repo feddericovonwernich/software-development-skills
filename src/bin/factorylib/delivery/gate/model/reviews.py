@@ -5,6 +5,7 @@ from ....core import Failure
 from ...assignment import CHECKER, LANES, REVIEW_SEATS
 from .bindings import technical_digest
 from .paths import posix_path
+from .preflight import renewal_findings
 from .rounds import renewal_boundary
 from .sequence import renewed
 
@@ -73,12 +74,7 @@ def tests_correction(fields, inputs, reviews, production_evidence, fixer, histor
             # A failed replacement is not a new approval requiring another renewal.
             old, event = pending
             candidate = {**prior, **provenance, 'production_evidence': production_evidence[:count]}
-            try:
-                if not renewed(old, candidate, event):
-                    continue
-            except Failure as exc:
-                if exc.code != 'invalid_gate':
-                    raise
+            if renewal_findings(old, candidate, event):
                 continue
             if fields['gate'] == 'final':
                 previous = pending

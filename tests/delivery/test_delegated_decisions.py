@@ -41,7 +41,7 @@ class DelegatedDecisionsTest(PublishingFixture):
         with self.as_owner(), patch.object(self, 'root', self.worktree):
             return self.refused('closure', 'prepare', str(self.record), '--body', body, '--baseline', 'red', *passed)['violations'][0]['message']
 
-    def test_it_needs_the_permission_and_its_adr(self):
+    def test_it_needs_the_permission_until_it_is_recorded_and_its_adr(self):
         self.begin()
         arguments = ('record', self.record, '--question', 'Show zero?', '--adr', PATH)
         self.decide(*arguments, status=1, violation='permission_required')
@@ -49,18 +49,10 @@ class DelegatedDecisionsTest(PublishingFixture):
         self.decide(*arguments, status=1, violation='decision_adr_missing')
         self.write_adr(ADR)
         self.reviews.factory('decision', *arguments, status=1)  # Only the ticket's active owner records one.
-        found, = self.decide(*arguments)['decisions']
-        self.withdraw('decide', ticket=self.ticket)
-        self.assertEqual(self.decide('withdraw', self.record, '1', '--reason', 'Not needed'), dict(decisions=[]))
-        self.assertEqual(found['adr'], PATH)
-
-    def test_no_withdrawal_can_enter_while_it_is_recorded(self):
-        self.begin()
-        self.grant('decide', tickets=[self.ticket])
-        self.write_adr(ADR)
         ledger, held, replace = self.root / '.git/software-factory/v1/permissions/demo', [], decision.replace
 
         def replacing(*args):
+            """No withdrawal can enter while it is recorded."""
             fd = os.open(ledger, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 with self.assertRaises(BlockingIOError):
@@ -70,8 +62,11 @@ class DelegatedDecisionsTest(PublishingFixture):
                 os.close(fd)
             return replace(*args)
         with self.as_owner(), patch.object(decision, 'replace', replacing):
-            decision.record(SimpleNamespace(root=self.worktree, record=self.record, question='Show zero?', adr=PATH, replaces=None))
-        self.assertEqual(held, [True])
+            recorded = decision.record(SimpleNamespace(root=self.worktree, record=self.record, question='Show zero?', adr=PATH, replaces=None))
+        found, = recorded['decisions']
+        self.assertEqual((held, found['adr']), ([True], PATH))
+        self.withdraw('decide', ticket=self.ticket)
+        self.assertEqual(self.decide('withdraw', self.record, '1', '--reason', 'Not needed'), dict(decisions=[]))
 
     def test_its_review_its_closure_and_its_pull_request_show_it(self):
         self.begin()

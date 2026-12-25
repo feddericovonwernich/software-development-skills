@@ -82,21 +82,18 @@ def prepare(args):
         from ._session_names import prepared_writer
         args.writer = prepared_writer(opened, fields, args.role, args.attempt, args.root)  # The factory names it.
         brief, verified, observations = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
-        try:
-            require_assignable(fields, args.role)
-            record = Path(fields['record'])
-            options = layout_args(record, fields['gate'], fields['round'], fields['scope'])
-            target = layout(*options, '--role', args.role, '--attempt', str(args.attempt),
-                            '--worktree', str(args.root))
-            assignments = fields['assignments']
-            for item in assignments:
-                check_ledger_entry(item)
-                previous = layout(*options, '--role', item['role'], '--attempt', str(item['attempt']),
-                                  '--worktree', str(args.root))
-                if item.get('dispatch') != previous['dispatch'] or item.get('outcome') != previous['outcome']:
-                    raise Failure('invalid_round', 'Assignment paths do not match the recorded layout')
-        except (KeyError, TypeError) as exc:
-            raise Failure('invalid_round', 'Round is missing required fields') from exc
+        require_assignable(fields, args.role)
+        record = Path(fields['record'])
+        options = layout_args(record, fields['gate'], fields['round'], fields['scope'])
+        target = layout(*options, '--role', args.role, '--attempt', str(args.attempt),
+                        '--worktree', str(args.root))
+        assignments = fields['assignments']
+        for item in assignments:
+            check_ledger_entry(item)
+            previous = layout(*options, '--role', item['role'], '--attempt', str(item['attempt']),
+                              '--worktree', str(args.root))
+            if item.get('dispatch') != previous['dispatch'] or item.get('outcome') != previous['outcome']:
+                raise Failure('invalid_round', 'Assignment paths do not match the recorded layout')
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
         from .retry import registrations
         from ..delivery.retry import check_review_budget

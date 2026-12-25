@@ -9,6 +9,7 @@ from unittest.mock import patch
 from guards.rules.tests import process_policy
 from support import cli
 from support import journal
+from support import rounds
 from support.continuity import bind
 from support.execution import ExecutionFixture, authority
 from support.handoff import digest
@@ -29,8 +30,16 @@ class ExecutionTest(ExecutionFixture):
                          ('run-1', 'DEM-T-001', 'counts', 'author', 'ticket'))
         host.write_text(json.dumps(dict(json.loads(host.read_bytes()), pane='w2:p3', workspace='w2')))
         self.assertEqual(self.cli('execution', 'inspect', self.dispatch), first)
+        for phase, malformed in (('reserved', None), ('active', b'[]')):
+            path = Path(f'{self.dispatch}.execution.{phase}.json')
+            raw = path.read_bytes()
+            path.write_bytes(malformed or raw + b' ')
+            self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
+            path.write_bytes(raw)
         with patch.dict(os.environ, self.actor):
             self.cli('execution', 'guard', self.dispatch)
+            with patch.object(self, 'root', Path(self.dispatch).parent):
+                rounds.RoundFixture.factory(self, 'execution', 'guard', self.dispatch, status=1, violation='execution_stale')
         self.assertEqual(claim.read_bytes(), original)
         Path(self.dispatch).write_text('Changed dispatch')
         self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
@@ -50,6 +59,8 @@ class ExecutionTest(ExecutionFixture):
             self.assertEqual(self.cli('execution', 'inspect', self.dispatch), released)
             row, = self.cli('assignment', 'reconcile', self.round)['assignments']
             self.assertTrue(row['accepted'])
+            Path(self.dispatch + '.execution.closed.json').unlink()
+            self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
 
     def test_vf068(self):
         self.worker()

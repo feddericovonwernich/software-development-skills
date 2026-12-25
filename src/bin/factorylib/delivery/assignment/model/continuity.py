@@ -67,7 +67,7 @@ def continuation_stop(stop, resumed, prior_sha256, worker, published):
             or published()):
         raise Failure('continuity_held', 'Expected the active unpublished execution in its exact session')
     if resumed is not None:
-        if prior_sha256 is None or prior_sha256 != resumed:
+        if prior_sha256 != resumed:
             raise Failure('continuity_held', 'Cannot identify the resumed continuation')
         return 'exit', 'reconcile_retirement'
     return 'continue', 'continue_current_assignment'

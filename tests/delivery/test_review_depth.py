@@ -22,7 +22,7 @@ from support.handoff import digest
 from support.rounds import default_prerequisite
 
 DEADLINE = 60  # seconds: the launcher's deadline for dispatch inspect and reserve (worker-spawn.ts)
-REJECTED = 7  # reviews that requested changes before round 16, the depth #180 reported
+REJECTED = 7  # The next review is round 16, where #180 exceeded the launch deadline.
 REVIEW = 'cli/review.py'
 
 
@@ -80,14 +80,14 @@ class ReviewHistoryDepthTest(ClosureFixture):
         return red, self.review('tests', 'slice-01', inputs=red, number=number, role=role, approve=not pending,
                                 verdict='REQUEST_CHANGES')
 
-    def test_round_16_preflight_grows_with_the_history(self):
+    def test_preflight_grows_with_the_history_and_verifies_it_again_in_each_command(self):
         self.review('architecture')
         self.review('tests', 'plan')
-        work = []
+        work, entries = [], []
         for number in range(1, REJECTED + 1):
-            _, entry = self.rejected(number)
+            entries.append(self.rejected(number)[1])
             if number in (3, 5, 7):
-                _, stats = self.timed('review', 'check', entry['path'], '--binding', entry['binding'],
+                _, stats = self.timed('review', 'check', entries[-1]['path'], '--binding', entries[-1]['binding'],
                                       status=1, violation='review_not_approved')
                 work.append(calls(stats, 'check_round', '_round', 'retained_inputs'))
         if self.profiled:
@@ -102,8 +102,6 @@ class ReviewHistoryDepthTest(ClosureFixture):
         evidence.write_text(json.dumps([red[1]]))
         body = self.root / 'verdict.md'
         body.write_text('The changed matrix covers AC1.\n')
-        verdict = path.parents[1] / 'round-04/review/contextual-a/attempt-01/verdict.md'
-        retained = verdict.read_bytes()
         for seat in ('contextual-a', 'fresh-b'):
             prepared, stats = self.launch('dispatch', 'prepare', path, seat, '--assignment', f'{seat}-1',
                                           '--attempt', '1', '--body', body,
@@ -113,44 +111,44 @@ class ReviewHistoryDepthTest(ClosureFixture):
             dispatch = Path(prepared['dispatch'])
             self.launch('dispatch', 'inspect', dispatch)
             if seat == 'contextual-a':
-                # Each command verifies every original again: an earlier verdict changed since is refused, and the
-                # inspection before the change is no authority to reserve.
-                verdict.write_bytes(retained + b'\n')
-                self.timed('dispatch', 'inspect', dispatch, status=1, violation='outcome_digest')
-                self.timed('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'],
-                           status=1, violation='outcome_digest')
-                verdict.write_bytes(retained)
+                self.verified_again(entries[1], path, prepared)
             self.launch('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
             self.launch('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body, '--evidence', evidence)
             self.launch('handoff', 'accept', path, f'{seat}-1', '1', '--digest', digest(Path(prepared['outcome'])),
                        '--writer', prepared['writer'])
         self.launch('gate', 'check', path, '--binding', entry['binding'])
 
-    def test_a_malformed_earlier_history_is_refused_as_before(self):
-        """Malformed history is read and verified as it always was. Another spelling of a round already read is
-        read again, and refused; a field no check can be keyed by is refused, never raised as an unhashable key."""
-        self.review('architecture')
-        self.review('tests', 'plan')
-        entries = [self.rejected(number, pending=number == 3)[1] for number in range(1, 4)]
-        rejected, path = entries[1], Path(entries[2]['path'])
-        body = self.root / 'verdict.md'
-        body.write_text('The changed matrix covers AC1.\n')
-        prepared = self.factory('dispatch', 'prepare', path, 'contextual-a', '--assignment', 'contextual-a-1',
-                                '--attempt', '1', '--body', body)
-        brief = self.delivery / 'ticket-run.md'
-        linked = brief.read_text()
-        _, front, text = linked.split('---\n', 2)
-        fields = yaml.safe_load(front)
-        fields['rounds'].insert(1, os.path.relpath(fields['rounds'][0], self.root))  # the CLI runs in self.root
-        brief.write_text(f'---\n{yaml.safe_dump(fields, sort_keys=False)}---\n{text}')
-        self.factory('review', 'check', rejected['path'], '--binding', rejected['binding'],
-                     status=1, violation='invalid_brief')
-        brief.write_text(linked)
-        earlier = path.parents[1] / 'round-03/round.md'
-        _, front, text = earlier.read_text().split('---\n', 2)
-        fields = yaml.safe_load(front)
-        for item in fields['assignments']:
-            if item['role'] == 'fixer':
-                item['assignment'] = []
-        earlier.write_text(f'---\n{yaml.safe_dump(fields, sort_keys=False)}---\n{text}')
-        self.factory('dispatch', 'inspect', prepared['dispatch'], status=1, violation='invalid_component')
+    def verified_again(self, rejected, path, prepared):
+        """Each command verifies every original again: a history changed since the last one is refused.
+
+        Malformed history is read and verified as it always was. Another spelling of a round already read is read
+        again, and refused; a field no check can be keyed by is refused, never raised as an unhashable key.
+        """
+        dispatch = prepared['dispatch']
+        verdict = path.parents[1] / 'round-04/review/contextual-a/attempt-01/verdict.md'
+        retained = verdict.read_bytes()
+        verdict.write_bytes(retained + b'\n')
+        # The inspection before the change is no authority to reserve.
+        self.factory('dispatch', 'inspect', dispatch, status=1, violation='outcome_digest')
+        self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'], status=1, violation='outcome_digest')
+        verdict.write_bytes(retained)
+
+        def respelled(fields):
+            fields['rounds'].insert(1, os.path.relpath(fields['rounds'][0], self.root))  # The CLI runs in self.root.
+
+        def unhashable(fields):
+            for item in fields['assignments']:
+                if item['role'] == 'fixer':
+                    item['assignment'] = []
+
+        for record, change, command, violation in (
+                (self.delivery / 'ticket-run.md', respelled,
+                 ('review', 'check', rejected['path'], '--binding', rejected['binding']), 'invalid_brief'),
+                (path.parents[1] / 'round-03/round.md', unhashable, ('dispatch', 'inspect', dispatch), 'invalid_component')):
+            linked = record.read_text()
+            _, front, text = linked.split('---\n', 2)
+            fields = yaml.safe_load(front)
+            change(fields)
+            record.write_text(f'---\n{yaml.safe_dump(fields, sort_keys=False)}---\n{text}')
+            self.factory(*command, status=1, violation=violation)
+            record.write_text(linked)

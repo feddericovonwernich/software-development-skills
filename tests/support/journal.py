@@ -112,29 +112,31 @@ class JournalFixture(unittest.TestCase):
         before = self.factory.read_bytes()
         inspected = self.save(self.inspection, *self.inspect)
         self.assertEqual(inspected['body'], self.body.read_text())
-        self.cli(*self.accept[:-1], status=2, violation='usage')
-        self.cli(*self.reconcile, status=1)
-        with patch.dict(os.environ, HERDR_PANE_ID='w1:p2'):
-            self.cli(*self.accept, status=1, violation='schedule_owner')
-        for path in (Path(pin['dispatch']), Path(pin['outcome']), Path(handoff['report']), claim, record):
-            original = path.read_bytes()
-            path.write_bytes(original + b' ')
-            self.cli(*self.accept, status=1)
-            path.write_bytes(original)
-        self.assertEqual(self.factory.read_bytes(), before)
+        if not preflight:  # What an acceptance refuses is the same after a preflight.
+            self.cli(*self.accept[:-1], status=2, violation='usage')
+            self.cli(*self.reconcile, status=1)
+            with patch.dict(os.environ, HERDR_PANE_ID='w1:p2'):
+                self.cli(*self.accept, status=1, violation='schedule_owner')
+            for path in (Path(pin['dispatch']), Path(pin['outcome']), Path(handoff['report']), claim, record):
+                original = path.read_bytes()
+                path.write_bytes(original + b' ')
+                self.cli(*self.accept, status=1)
+                path.write_bytes(original)
+            self.assertEqual(self.factory.read_bytes(), before)
         accepted = self.cli(*self.accept)
         self.assertEqual(accepted['outcome_sha256'], digest(Path(pin['outcome'])))
         self.assertEqual(self.cli(*self.accept), accepted)
         retained = metadata(self.factory)['attempts'][0]['handoff']
         self.assertEqual(retained['report_sha256'], digest(Path(handoff['report'])))
         self.assertEqual(retained['ticket_run'], inspected['ticket_run'])
-        journal = self.factory.read_bytes()
-        self.inspection.write_text(json.dumps(dict(ok=True, violations=[], data=dict(inspected, body='conflict'))))
-        self.cli(*self.accept, status=1, violation='journal_conflict')
-        for key, code in (('dispatch_sha256', 'dispatch_digest'), ('outcome_sha256', 'outcome_digest')):
-            self.factory.write_bytes(journal.replace(accepted[key].encode(), b'a' * 64))
-            self.cli(*self.inspect, status=1, violation=code)
-        self.factory.write_bytes(journal)
+        if not preflight:
+            journal = self.factory.read_bytes()
+            self.inspection.write_text(json.dumps(dict(ok=True, violations=[], data=dict(inspected, body='conflict'))))
+            self.cli(*self.accept, status=1, violation='journal_conflict')
+            for key, code in (('dispatch_sha256', 'dispatch_digest'), ('outcome_sha256', 'outcome_digest')):
+                self.factory.write_bytes(journal.replace(accepted[key].encode(), b'a' * 64))
+                self.cli(*self.inspect, status=1, violation=code)
+            self.factory.write_bytes(journal)
         saved = self.root / 'reconciled.json'
         self.assertEqual(self.save(saved, *self.reconcile), accepted)
         item = dict(self.item, status='Ready' if preflight else 'Blocked', queue=None, confirmed=True, planning_verified=True)

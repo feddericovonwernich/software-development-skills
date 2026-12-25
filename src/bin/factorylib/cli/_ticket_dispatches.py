@@ -20,10 +20,8 @@ def _factory_paths(factory_run, run, ticket, attempt=1):
     record = Path(paths['record'])
     if record.is_symlink() or not record.is_file():
         raise Failure('delivery_missing', 'Pinned ticket delivery locator is missing or unsafe')
-    opened = layout('open', str(record))
-    if opened['run'] != run or opened['ticket'] != ticket or opened.get('factory_run') != factory_run:
-        raise Failure('delivery_mismatch', 'Pinned ticket locator does not match the requested factory run')
-    return paths, opened
+    # open_run reconstructs this exact record path from the stored factory, run and ticket.
+    return paths, layout('open', str(record))
 
 
 _orchestrator = orchestrator

@@ -74,9 +74,6 @@ def contextual_route(previous, authority, runtime, instance):
 # Why a contextual dispatch cannot be admitted, and the action that would make one admissible (ADR-019).
 # A continuation of the live original needs a strictly later round and a distinct assignment (open_round);
 # a dispatch for a writer the route does not admit is settled and prepared again for the right one.
-CAUSES = ('round_order', 'assignment_reused', 'writer_mismatch', 'model_mismatch', 'host_invalidated')
-
-
 def _held(cause, required_action, reason):
     return dict(cause=cause, required_action=required_action, reason=reason)
 

@@ -123,7 +123,7 @@ def recovery_step(action, state, source, *, orphan, successor, root, previous=No
                           or not extends()):
             raise Failure('invalid_recovery', 'Refresh must retain the current orphan identity and effect history')
     elif action == 'reauthorize':
-        if state['state'] != 'adopted' or not successor_eligible(state, root, successor):
+        if not successor_eligible(state, root, successor):
             raise Failure('invalid_recovery', 'Only the same successor can renew planning authority')
         retry = state.get('reauthorizes') == previous
         if not retry and state['digest'] != previous:

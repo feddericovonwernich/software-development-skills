@@ -59,6 +59,7 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                                          **({'preflight_ticket_sha256': TICKET} if recorded == PREFLIGHT else {}))
                             self.assertFalse(resumes(status, other, inputs_only))
                     else:
+                        self.assertEqual(recorded_pairing(report), blocked_pairing(status, lambda: inputs_only))
                         self.assertTrue(resumes(status, report, inputs_only))
         self.assertIsNone(published('In Progress', True))  # The stranded state of #178.
         self.assertIsNone(published('Ready', False))  # Ready after production started.
@@ -70,6 +71,8 @@ class BlockedPairingDecisionTest(unittest.TestCase):
         malformed = (dict(preflight, outcome=None), {k: v for k, v in preflight.items() if k != 'outcome'},
                      dict(preflight, preflight_ticket_sha256=None), dict(started, outcome=None))
         for report in (preflight, started, *malformed):
+            bound = 'preflight_ticket_sha256' in report
+            action = f"preflight-ticket-{report['preflight_ticket_sha256']}.md" if bound else '--to Blocked'
             for status in STATUSES:
                 for inputs_only in (True, False):
                     for ticket in (TICKET, 'b' * 64):
@@ -79,8 +82,11 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                                 finished = True
                             except Failure as refusal:
                                 self.assertEqual(refusal.code, 'blocked_status')
+                                self.assertIn(action, str(refusal))
                                 finished = False
-                            self.assertEqual(finished, resumes(status, report, inputs_only, ticket))
+                            pairs = (report == preflight and status == 'Ready' and inputs_only and ticket == TICKET
+                                     if bound else status == 'Blocked')
+                            self.assertEqual((finished, resumes(status, report, inputs_only, ticket)), (pairs, pairs))
 
     def test_only_a_replacement_continues_a_ticket_whose_handoff_is_linked(self):
         # Only block-ticket's identity marks the handoff, so a standalone owner's or a mistaken BLOCKED report never
@@ -102,13 +108,13 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                                    ([handoff], handoff_identity(dict(owner='original', after_reports=0), None, None))):
                 with self.subTest(action=action, reports=reports, bound=bound):
                     require_no_handoff(reports, bound, action)
-
-    def test_a_recorded_pairing_never_resumes_under_the_other(self):
-        preflight = published('Ready', True)
-        started = published('Blocked', False)
-        self.assertEqual((recorded_pairing(preflight), recorded_pairing(started)), (PREFLIGHT, STARTED))
-        self.assertFalse(resumes('Blocked', preflight, True))
-        self.assertFalse(resumes('Ready', started, True))
+        # A handoff whose launch claim is gone, or is another one, holds the ticket too.
+        unclaimed = {key: value for key, value in handoff.items() if key != 'claim_sha256'}
+        for report, claim in ((handoff, None), (handoff, 'e' * 64), (unclaimed, None)):
+            with self.subTest(report=report, claim=claim), self.assertRaises(Failure) as refused:
+                require_no_handoff([report], handoff_identity(owner, '/outcome-01.md', claim), 'round')
+            self.assertEqual(refused.exception.code, 'launch_claim_invalid')
+        require_no_handoff([dict(handoff, attempt=2)], handoff_identity(owner, '/outcome-01.md', None), 'round')
 
     def test_repair_moves_only_an_accepted_started_handoff_to_the_status_that_resumes(self):
         accepted = dict(handoff=dict(outcome_status='BLOCKED'))
@@ -121,6 +127,7 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                 (dict(handoff=dict(outcome_status='COMPLETE')), started, 'In Progress', 'execution_held'),
                 (accepted, published('Ready', True), 'In Progress', 'invalid_resume'),
                 (accepted, dict(started, status='COMPLETE'), 'In Progress', 'invalid_report'),
+                (accepted, None, 'In Progress', 'invalid_report'),
                 (accepted, started, 'Ready', 'invalid_transition'),
                 (accepted, started, 'Done', 'invalid_transition')):
             with self.subTest(entry=entry, status=status, code=code):
@@ -135,18 +142,5 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                 require_generic_report({'status': 'BLOCKED', field: 'x'}, identity)
             self.assertEqual(refused.exception.code, 'invalid_report')
         require_generic_report({'status': 'BLOCKED', 'evidence': []}, identity)
-
-    def test_a_handoff_whose_launch_claim_is_gone_holds_the_ticket(self):
-        owner = dict(attempt=1, dispatch='/d.md', sha256='d' * 64)
-        handoff = dict(status='BLOCKED', attempt=1, dispatch='/d.md', dispatch_sha256='d' * 64, claim_sha256='c' * 64,
-                       outcome='/outcome-01.md')
-        with self.assertRaises(Failure) as refused:
-            require_no_handoff([handoff], handoff_identity(owner, '/outcome-01.md', None), 'round')
-        self.assertEqual(refused.exception.code, 'launch_claim_invalid')
-        require_no_handoff([dict(handoff, attempt=2)], handoff_identity(owner, '/outcome-01.md', None), 'round')
-        with self.assertRaises(Failure) as refused:
-            require_no_handoff([handoff], handoff_identity(owner, '/outcome-01.md', 'e' * 64), 'round')
-        self.assertEqual(refused.exception.code, 'launch_claim_invalid')
-        unclaimed = {key: value for key, value in handoff.items() if key != 'claim_sha256'}
-        require_no_handoff([unclaimed], handoff_identity(owner, '/outcome-01.md', 'c' * 64), 'round')
+        require_generic_report({'status': 'COMPLETE', 'outcome': 'x'}, identity)
         require_generic_report({'status': 'BLOCKED', 'outcome': 'final/round-01/author/attempt-01/outcome.md'}, None)

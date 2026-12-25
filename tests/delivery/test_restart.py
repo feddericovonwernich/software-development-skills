@@ -24,6 +24,12 @@ from factorylib.core import Failure
 class RestartTest(RestartFixture):
     def test_a_ticket_left_behind_is_held_everywhere_until_it_is_cleared(self):
         self.leave(('old-work', 'b' * 40))
+        ledger = _durable.store(self.root) / 'restarts' / self.ticket
+        saved = ledger.rename(self.base / 'saved-restart')
+        ledger.symlink_to(saved)
+        self.cli('recovery', 'status', self.ticket, status=1, violation='invalid_recovery')
+        ledger.unlink()
+        saved.rename(ledger)
         check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
         start = ('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight', '--authorize', '--reason', 'start')
         self.assertIn('left behind', str(self.cli(*check, status=1)))
@@ -58,6 +64,10 @@ class RestartTest(RestartFixture):
         self.assertEqual(found['restored'], self.revision('HEAD~1'))
         self.assertIn('Constraints/Assumptions', ' '.join(found['replaced']))
         self.assertEqual(self.restart(), found)  # Finished by its record, whatever the note says now.
+        self.git('restore', 'obsidian-vault')  # The restored note is lost before its commit, and comes back.
+        self.assertIn(b'In Progress', self.note.read_bytes())
+        self.assertEqual(self.restart(), found)
+        self.assertEqual(self.note.read_bytes(), self.ready)
         self.note.write_bytes(self.ready.replace(b'- Read only local records.', b'- Read remote records too.'))
         self.assertEqual(self.restart(), found)
         self.commit('A section comes back')
@@ -118,14 +128,6 @@ class RestartTest(RestartFixture):
         self.restart(status=1, violation='stale_ticket')
         self.note.write_bytes(blocked)
         self.restart()
-        self.assertEqual(self.note.read_bytes(), self.ready)
-
-    def test_a_restored_note_that_is_lost_before_its_commit_comes_back(self):
-        self.revise('Blocked')
-        found = self.restart()
-        self.git('restore', 'obsidian-vault')
-        self.assertIn(b'Blocked', self.note.read_bytes())
-        self.assertEqual(self.restart(), found)
         self.assertEqual(self.note.read_bytes(), self.ready)
 
     def test_a_start_that_left_no_dispatch_is_open_to_a_later_run(self):
@@ -234,6 +236,7 @@ class RestartTest(RestartFixture):
         self.revise('In Progress')
         restart = self.restart()
         self.commit('Ready again')
+        self.assertIn('not known here', self.judgments())  # What the old branches held is a question, not a refusal.
         prepared = self.save(self.prepared, *self.first_dispatch())
         fields = metadata(Path(prepared['dispatch']))
         self.assertEqual((fields['restart'], fields['base_revision']), (restart['restart'], self.revision('main')))
@@ -335,12 +338,6 @@ class RestartTest(RestartFixture):
                 with self.subTest(later=later, remote=remote):
                     self.assertEqual(_baseline.foreign_remote(self.root, self.root, later, remote, 'c' * 40), foreign)
 
-    def test_unknown_old_branches_are_a_question_and_not_a_refusal(self):
-        self.revise('In Progress')
-        self.restart()
-        self.commit('Ready again')
-        self.assertIn('not known here', self.judgments())
-
     def test_an_ordinary_ticket_does_not_start_on_commits_of_somebody_else(self):
         self.git('branch', 'delivery', self.tree_commit('Somebody else', self.revision('main')))
         self.cli(*self.first_dispatch(), status=1, violation='branch_exists')
@@ -386,58 +383,44 @@ class RestartedDeliveryTest(StartsOver, journal.JournalFixture):
 
 
 class RestartedPublishTest(StartsOver, PublishingFixture):
-    def test_the_first_push_never_takes_over_a_branch_of_somebody_else(self):
-        self.deliver()
-        self.grant('push', 'pull-request', 'merge', tickets=[self.ticket])
-        self.git('push', '-q', 'origin', 'main~0:refs/heads/delivery')
-        started = metadata(Path(self.pinned['dispatch']))['base_revision']
-        self.git('push', '-q', '-f', 'origin', f'{started}:refs/heads/delivery')
-        self.assertEqual(self.problems('push'), ['branch_exists'])
-        self.publish('push', status=1)
-        self.assertEqual(self.remote('rev-parse', 'delivery'), started)
-        self.git('push', '-q', 'origin', ':refs/heads/delivery')
-        self.open_pull_request()
-        self.assertEqual(self.publish('push')['state'], 'pushed')  # A repeat, as after a lost answer.
-        self.assertEqual(self.publish('merge')['state'], 'merged')
-
     def test_only_a_push_of_this_delivery_makes_the_branch_its_own(self):
         self.deliver()
-        self.grant('push', tickets=[self.ticket])
-        first = self.head()
-        self.git('push', '-q', 'origin', f'{first}:refs/heads/delivery')
+        self.grant('push', 'pull-request', 'merge', tickets=[self.ticket])
+        started = metadata(Path(self.pinned['dispatch']))['base_revision']
+
+        def somebody(commit):
+            self.git('push', '-q', '-f', 'origin', f'{commit}:refs/heads/delivery')
+        somebody(started)
+        self.assertEqual(self.problems('push'), ['branch_exists'])
+        self.publish('push', status=1)
+        with self.assertRaises(Failure):  # Nor one that is made between the check and the push.
+            runtime.push_commit(self.worktree, self.head(), 'delivery', new=True)
+        self.assertEqual(self.remote('rev-parse', 'delivery'), started)
+        runtime.push_commit(self.worktree, self.head(), 'delivery', new=False)
+        runtime.push_commit(self.worktree, self.head(), 'another', new=True)
+        self.assertEqual({self.remote('rev-parse', name) for name in ('delivery', 'another')}, {self.head()})
         self.further()
         self.assertEqual(self.problems('push'), ['branch_exists'])  # Its commit is ours, and somebody else put it there.
         self.git('push', '-q', 'origin', ':refs/heads/delivery')
-        self.assertEqual(self.publish('push')['state'], 'pushed')
-        # Somebody adds to it, as with "Update branch" on GitHub, and the delivery takes that in.
-        self.further()
-        self.git('push', '-q', 'origin', f'{self.head()}:refs/heads/delivery')
-        self.further()
-        self.assertEqual(self.publish('push')['state'], 'pushed')
-
-    def test_a_push_that_the_remote_did_not_take_proves_nothing(self):
-        self.deliver()
-        self.grant('push', tickets=[self.ticket])
+        # A push that the remote did not take proves nothing.
         hook = self.root / '.git/hooks/pre-push'
         hook.parent.mkdir(exist_ok=True)
         hook.write_text('#!/bin/sh\nexit 1\n')
         hook.chmod(0o755)
         self.publish('push', status=1)
         hook.unlink()
-        self.git('push', '-q', 'origin', f'{self.head()}:refs/heads/delivery')
+        somebody(self.head())
         self.further()
         self.assertEqual(self.problems('push'), ['branch_exists'])
-
-    def test_a_branch_made_between_the_check_and_the_push_stays(self):
-        self.deliver()
-        started = metadata(Path(self.pinned['dispatch']))['base_revision']
-        self.git('push', '-q', 'origin', f'{started}:refs/heads/delivery')
-        with self.assertRaises(Failure):
-            runtime.push_commit(self.worktree, self.head(), 'delivery', new=True)
-        self.assertEqual(self.remote('rev-parse', 'delivery'), started)
-        runtime.push_commit(self.worktree, self.head(), 'delivery', new=False)
-        runtime.push_commit(self.worktree, self.head(), 'another', new=True)
-        self.assertEqual({self.remote('rev-parse', name) for name in ('delivery', 'another')}, {self.head()})
+        self.git('push', '-q', 'origin', ':refs/heads/delivery')
+        self.assertEqual(self.publish('push')['state'], 'pushed')
+        # Somebody adds to it, as with "Update branch" on GitHub, and the delivery takes that in.
+        self.further()
+        somebody(self.head())
+        self.further()
+        self.open_pull_request()
+        self.assertEqual(self.publish('push')['state'], 'pushed')  # A repeat, as after a lost answer.
+        self.assertEqual(self.publish('merge')['state'], 'merged')
 
     def head(self):
         return self.git('-C', self.worktree, 'rev-parse', 'HEAD').stdout.decode().strip()

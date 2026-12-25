@@ -81,6 +81,11 @@ class FactoryTransitionTest(unittest.TestCase):
                 self.ticket.write_text(original.replace('status: Ready', 'status: ' + status))
                 self.validate('ticket', 'DEM-T-001', 1)
                 self.transition('In Progress', 'Start', '--authorize', '--preflight', error='invalid_ticket')
+        # A scalar shared with another field cannot be rewritten independently.
+        for shared in ('status: &state Ready\nprevious: *state', 'previous: &state Ready\nstatus: *state',
+                       'status: &state >-\n  Ready\nprevious: *state'):
+            self.ticket.write_text(original.replace('status: Ready', shared))
+            self.transition('In Progress', 'Start', '--authorize', '--preflight', error='invalid_ticket')
         self.ticket.write_text(original)
         self.transition('In Progress', 'Start', '--authorize', '--preflight')
 
@@ -98,6 +103,10 @@ class FactoryTransitionTest(unittest.TestCase):
                 self.assertEqual(self.ticket.read_bytes(), expected.replace('\n', '\r\n').encode())
 
     def test_start_requires_authority_reason_preflight_and_readiness(self):
+        runs = self.root / '.sdlc'
+        runs.symlink_to(self.base)
+        self.transition('In Progress', 'Start delivery', '--authorize', '--preflight', error='unsafe_path')
+        runs.unlink()
         self.transition('In Progress', 'Start delivery', '--preflight', error='authorization_required')
         self.transition('In Progress', '  ', '--authorize', '--preflight', error='authorization_required')
         self.transition('In Progress', 'Start delivery', '--authorize', error='preflight_required')

@@ -1,6 +1,8 @@
 import hashlib
+import os
 import subprocess
 import sys
+from unittest.mock import patch
 
 from support.cli import FACTORY
 from support.handoff import HandoffFixture, metadata
@@ -41,6 +43,7 @@ class FactoryProgressTest(HandoffFixture):
         _progress.baseline(self.root, dispatch, ['generated/', 'product.txt', 'remove.txt'])
         (self.delivery / 'progress-noise').write_text('ignore')
         (self.root / 'other-generated/debug').write_text('ignore')
+        (self.root / 'generated/current').symlink_to('../product.txt')
         added = self.root / 'generated/added.txt'
         added.write_text('generated product\n')
         product.write_text('revised\n')
@@ -48,13 +51,27 @@ class FactoryProgressTest(HandoffFixture):
         self.git('add', '-u')
         self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Product')
         progress = _progress.observe(self.root, dispatch, [])
-        self.assertEqual(list(progress['changed_paths']), ['generated/added.txt', 'product.txt', 'remove.txt'])
+        self.assertEqual(list(progress['changed_paths']), ['generated/added.txt', 'generated/current', 'product.txt', 'remove.txt'])
+        self.assertEqual(progress['changed_paths']['generated/current'],
+                         {'mode': '120000', 'sha256': hashlib.sha256(b'../product.txt').hexdigest()})
         self.assertEqual(progress['changed_paths']['product.txt'],
                          {'mode': '100644', 'sha256': hashlib.sha256(b'revised\n').hexdigest()})
         self.assertIsNone(progress['changed_paths']['remove.txt'])
         self.assertEqual(progress['outside_scope'], [])
         outside.write_text('new unrelated edit\n')
         self.assertEqual(_progress.observe(self.root, dispatch, [])['outside_scope'], ['outside.txt'])
+
+        # Replace the regular file after inspection but before the kernel opens it.
+        open_file = os.open
+
+        def swap(path, *args, **kwargs):
+            if path == product:
+                product.unlink()
+                os.mkfifo(product)
+            return open_file(path, *args, **kwargs)
+
+        with patch.object(os, 'open', swap):
+            self.assertEqual(_progress.observe(self.root, dispatch, [])['error'], 'observation_failed')
 
     def test_publication_inputs_are_not_product_changes(self):
         log = self.root / 'check.log'
@@ -78,6 +95,9 @@ class FactoryProgressTest(HandoffFixture):
     def test_captured_explicit_deliverable_with_separate_result_keeps_progress(self):
         product = self.root / 'count.py'
         dispatch = {'gate': 'code', 'role': 'fixer'}
+        with self.assertRaises(Failure) as unsafe:
+            _progress.baseline(self.root, dispatch, ['.git/config'])
+        self.assertEqual(unsafe.exception.code, 'invalid_path')
         _progress.baseline(self.root, dispatch, ['count.py'])
         product.write_text('print(2)\n')
         digest = hashlib.sha256(product.read_bytes()).hexdigest()
@@ -104,18 +124,25 @@ class FactoryProgressTest(HandoffFixture):
         self.assertEqual(fields['progress']['publication_inputs'], ['scratch/result.txt'])
 
     def test_cosmetic_edits_match_both_committed_and_dirty_baselines(self):
-        product = self.root / 'result.py'
-        product.write_text('def count():\n    return "a b"\n')
-        self.git('add', 'result.py')
-        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Baseline')
+        root = self.root / 'sha256'
+        self.git('init', '--object-format=sha256', str(root))
+        files = {'result.py': 'def count():\n    return "a b"\n', 'count.ts': 'const n = 1;', 'count.go': 'const n = 1'}
+        for name, text in files.items():
+            (root / name).write_text(text)
+        self.git('-C', str(root), 'add', '.')
+        self.git('-C', str(root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Baseline')
+        product = root / 'result.py'
         for note in ('first', 'second'):
             dispatch = {'gate': 'code', 'role': 'author', 'persistence': True}
-            _progress.baseline(self.root, dispatch, ['result.py'])
+            _progress.baseline(root, dispatch, files)
             product.write_text(f'# {note}\ndef count():\n    return  "a b"  # {note}\n')
-            pair = _progress.observe(self.root, dispatch, [])['fingerprints']['result.py']
-            self.assertEqual(pair['before'], pair['after'])
+            for name in ('count.ts', 'count.go'):
+                (root / name).write_text(f'{files[name]} // {note}\n')
+            pairs = _progress.observe(root, dispatch, [])['fingerprints']
+            for name in files:
+                self.assertEqual(pairs[name]['before'], pairs[name]['after'], name)
         product.write_text('def count():\n    return "ab"\n')
-        pair = _progress.observe(self.root, dispatch, [])['fingerprints']['result.py']
+        pair = _progress.observe(root, dispatch, [])['fingerprints']['result.py']
         self.assertNotEqual(pair['before'], pair['after'])
 
     def test_progress_preserves_operators_indentation_and_preprocessor_directives(self):

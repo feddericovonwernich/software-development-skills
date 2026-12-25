@@ -57,10 +57,12 @@ class SessionNameDecisionTest(unittest.TestCase):
         self.assertEqual((coordinator_label('DEM'), coordinator_label(None)), ('Software Factory - DEM', 'Software Factory'))
         # A standalone delivery's ID names its sessions too, from its start; a Herdr name starts with a letter.
         self.assertEqual(session_name('TASK-42', 'architecture', 'ticket', 'author', []), 'task-42-arch-author-1')
-        self.assertEqual(owner_name('42', 1), 't42-owner-1')
-        with self.assertRaises(Failure) as refused:
-            owner_name('no ticket', 1)
-        self.assertEqual(refused.exception.code, 'dispatch_identity')
+        self.assertEqual(owner_name('4B', 1), 't4b-owner-1')
+        # A dispatch's writer needs a planning ID, whose key names the project.
+        for name in (lambda: owner_name('no ticket', 1), lambda: owner_name(42, 1), lambda: factory_writer('TASK-42')):
+            with self.assertRaises(Failure) as refused:
+                name()
+            self.assertEqual(refused.exception.code, 'dispatch_identity')
 
     def test_each_new_session_takes_the_next_number_and_a_continuation_keeps_its_name(self):
         writers = [('code', 'slice-01', 'contextual-a', 'dem-t-001-code-s01-a-1'),
@@ -96,6 +98,8 @@ class SessionNameDecisionTest(unittest.TestCase):
         name = session_name('ABCDEFGHIJ-T-002', 'tests', 'slice-01', 'verifier', [])
         self.assertEqual(name, 'abcde-t-002-tests-s01-verifier-1')
         self.assertEqual(len(name), LIMIT)
+        self.assertEqual(session_name('DEM-T-999999', 'documentation', 'slice-9999', 'verifier', []),
+                         'd-t-999999-docs-s9999-verifier-1')
         self.assertEqual(coordinator_name('A' * 40), 'a' * (LIMIT - len('-factory')) + '-factory')
         with self.assertRaises(Failure) as refused:
             session_name('DEM-T-999999', 'documentation', 'slice-999999', 'verifier', [])
@@ -131,8 +135,13 @@ class PreparedNameTest(rounds.RoundFixture):
         self.assertEqual(held['writer'], 'dem-t-001-arch-author-1')
         self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
         self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], held['writer'])
+        # A ticket dispatch can only salvage names, never YAML values of another type.
+        from factorylib.cli import _session_names
+        ticket = self.root / 'ticket-dispatch.md'
+        ticket.write_text('---\norchestrator: owner\nassignment: job\nwriter: [factory]\n---\n')
+        self.assertIsNone(_session_names.published_ticket(ticket))
 
-    def test_a_dispatch_outside_the_lanes_of_a_registered_round_is_not_evidence(self):
+    def test_only_a_path_the_layout_gives_an_attempt_of_a_registered_round_holds_a_name(self):
         # A worker's scratch may hold anything, even a copy shaped like a published dispatch; only a lane's canonical
         # attempt path in a registered round holds a name.
         scratch = self.delivery / 'scratch/notes/round-01/author/attempt-01'
@@ -141,9 +150,7 @@ class PreparedNameTest(rounds.RoundFixture):
         (scratch.parent / 'attempt-02').mkdir()
         (scratch.parent / 'attempt-02/dispatch.md').write_text(
             f'---\nrecord: {self.record}\nrole: author\nwriter: dem-t-001-arch-author-1\n---\nCopied.\n')
-        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
-
-    def test_only_a_path_the_layout_gives_an_attempt_holds_a_name(self):
+        # Nor does a path in that round which the layout never gives an attempt.
         lane = self.round.parent / 'author'
         for name, text in (('attempt-001', 'Not a dispatch.\n'), ('attempt-00', '---\nwriter: dem-t-001-arch-author-1\n---\n')):
             (lane / name).mkdir(parents=True)
@@ -220,6 +227,12 @@ class PreparedNameTest(rounds.RoundFixture):
                 self.assertEqual(code, 'invalid_round', (target, attempt))
                 self.assertIn(str(lane / 'attempt-03'), message)
             (lane / 'attempt-03').unlink()
+        # A noncanonical entry sorts first but maps to the same unsafe canonical attempt.
+        (lane / 'attempt-003').touch()
+        (lane / 'attempt-03').symlink_to(elsewhere)
+        self.prepare_refused('author', 'author-2', 2, 'invalid_layout')
+        (lane / 'attempt-03').unlink()
+        (lane / 'attempt-003').unlink()
         # Inside a real attempt-03, a linked dispatch (to a file or dangling) or outcome is refused the same way.
         (lane / 'attempt-03').mkdir()
         for name, target in (('dispatch.md', elsewhere / 'dispatch.md'), ('dispatch.md', self.delivery / 'missing'),
@@ -233,7 +246,7 @@ class PreparedNameTest(rounds.RoundFixture):
         (lane / 'attempt-03').rmdir()
         self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], 'dem-t-001-arch-author-2')
 
-    def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
+    def test_the_names_a_brief_holds_are_checked_before_they_are_gathered_and_then_skipped(self):
         brief = self.delivery / 'ticket-run.md'
         _, frontmatter, body = brief.read_text().split('---\n', 2)
         for key, value, violation in (('rounds', None, 'invalid_route'), ('rounds', 'round.md', 'invalid_route'),
@@ -243,6 +256,10 @@ class PreparedNameTest(rounds.RoundFixture):
             fields[key] = value
             brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
             self.prepare_refused('author', 'author-1', 1, violation)
+        # An earlier release gave this name to the ticket's owner.
+        fields = dict(yaml.safe_load(frontmatter), owner='dem-t-001-arch-author-1')
+        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
 
     def prepare_refused(self, role, assignment, attempt, violation):
         body = self.root / f'{assignment}-{attempt}.md'
@@ -259,14 +276,6 @@ class PreparedNameTest(rounds.RoundFixture):
             self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
             self.factory('dispatch', 'prepare', self.round, 'fixer', '--assignment', 'fixer-1', '--attempt', '1',
                          '--body', self.root / 'author-1-1.md', status=1, violation='invalid_round')
-
-    def test_a_name_an_earlier_release_gave_the_ticket_owner_is_skipped(self):
-        brief = self.delivery / 'ticket-run.md'
-        _, frontmatter, body = brief.read_text().split('---\n', 2)
-        fields = yaml.safe_load(frontmatter)
-        fields['owner'] = 'dem-t-001-arch-author-1'
-        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
-        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
 
 
 if __name__ == '__main__':

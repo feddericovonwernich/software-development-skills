@@ -64,7 +64,30 @@ class TestCheckpointTest(RetainedFixture):
         self.assertEqual(violation['code'], 'invalid_closure', violation)
         self.assertIn(message, violation['message'])
 
-    def test_vf128_closure_accepts_the_approved_tests_committed_over_the_green(self):
+    def test_vf128_closure_accepts_only_the_approved_tests_committed_over_the_green(self):
+        approved = (self.f.root / TEST).read_bytes()
+        counts = (self.f.root / 'counts.py').read_text()
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.retained)
+        self.assertIn(TEST, self.git('status', '--porcelain', '--untracked-files=all'))
+        self.refused(f'Approved tests are not committed in the final commit: {TEST}')
+        for name, content, message in (
+                ('counts.py', counts + '# tidy\n', 'Test checkpoint changes a path that is not an approved test: counts.py'),
+                (TEST, approved.decode() + '\n', f'Test checkpoint differs from the approved tests: {TEST}'),
+                ('notes.py', 'NOTE = 1\n', 'Test checkpoint changes a path that is not an approved test: notes.py')):
+            with self.subTest(changed=name):
+                (self.f.root / name).write_text(content)
+                self.checkpoint({TEST, name})
+                self.refused(message)
+            self.restore(approved)
+        with self.subTest('the same bytes on another history: the content of the GREEN, committed on its parent'):
+            self.git('checkout', '-q', '--detach', f'{self.retained}^')
+            self.git('checkout', '-q', self.retained, '--', '.')
+            head = self.checkpoint(('counts.py', 'junit.py', TEST), 'Same bytes, other history')
+            self.assertNotEqual(self.git('merge-base', head, self.retained), self.retained)
+            self.refused(f'is neither the reviewed revision {self.retained} nor a test checkpoint over it')
+        self.git('checkout', '-q', '-')
+        self.restore(approved)
+
         head = self.checkpoint()
         self.assertEqual(self.git('rev-parse', 'HEAD^'), self.retained)
         prepared = self.close()
@@ -74,36 +97,10 @@ class TestCheckpointTest(RetainedFixture):
         code = {(r['gate'], r['scope']): r['revision'] for r in checked['rounds'] if r['gate'] == 'code'}
         self.assertEqual(code['code', 'cumulative'], self.retained)
 
-    def test_the_approved_test_untracked_at_the_green_is_refused(self):
-        self.assertEqual(self.git('rev-parse', 'HEAD'), self.retained)
-        self.assertIn(TEST, self.git('status', '--porcelain', '--untracked-files=all'))
-        self.refused(f'Approved tests are not committed in the final commit: {TEST}')
-
-    def test_a_checkpoint_that_also_changes_a_product_file_is_refused(self):
-        counts = self.f.root / 'counts.py'
-        counts.write_text(counts.read_text() + '# tidy\n')
-        self.checkpoint((TEST, 'counts.py'))
-        self.refused('Test checkpoint changes a path that is not an approved test: counts.py')
-
-    def test_a_checkpoint_that_changes_a_test_byte_is_refused(self):
-        test = self.f.root / TEST
-        test.write_text(test.read_text() + '\n')
-        self.checkpoint()
-        self.refused(f'Test checkpoint differs from the approved tests: {TEST}')
-
-    def test_a_checkpoint_that_adds_an_unapproved_file_is_refused(self):
-        (self.f.root / 'notes.py').write_text('NOTE = 1\n')
-        self.checkpoint((TEST, 'notes.py'))
-        self.refused('Test checkpoint changes a path that is not an approved test: notes.py')
-
-    def test_a_head_that_does_not_descend_from_the_green_is_refused(self):
-        # The same bytes on another history: the GREEN's content, committed on its parent with the test.
-        subprocess.run(['git', 'checkout', '-q', '--detach', f'{self.retained}^'], cwd=self.f.root, check=True,
-                       timeout=10)
-        subprocess.run(['git', 'checkout', '-q', self.retained, '--', '.'], cwd=self.f.root, check=True, timeout=10)
-        head = self.checkpoint(('counts.py', 'junit.py', TEST), 'Same bytes, other history')
-        self.assertNotEqual(self.git('merge-base', head, self.retained), self.retained)
-        self.refused(f'is neither the reviewed revision {self.retained} nor a test checkpoint over it')
+    def restore(self, approved):
+        """The retained GREEN again, with the approved test untracked."""
+        self.git('reset', '-q', '--hard', self.retained)
+        (self.f.root / TEST).write_bytes(approved)
 
     def test_the_cumulative_review_of_the_checkpoint_names_the_route(self):
         # The converse order: committing first does not move the cumulative review off the GREEN.

@@ -120,11 +120,8 @@ def prepared_writer(opened, fields, role, attempt, worktree):
     # so a damaged one is refused alike whichever attempt is being prepared.
     brief = _brief(Path(opened['ticket_run']))
     writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
-    try:
-        args = layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope'])
-        target = layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))
-    except (KeyError, TypeError) as exc:
-        raise Failure('invalid_round', 'Round is missing required fields') from exc
+    args = layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope'])
+    target = layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))
     dispatch = Path(target['dispatch'])
     if os.path.lexists(dispatch):
         # An interrupted preparation resumes as it was prepared, if its dispatch is the one this location holds.

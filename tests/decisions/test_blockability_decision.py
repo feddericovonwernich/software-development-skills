@@ -26,7 +26,7 @@ from support.objective import ObjectiveFixture
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
-from factorylib.delivery.ticket import awaited_review, blockage_rows, check_blockable, waiting_objectives
+from factorylib.delivery.ticket import awaited_review, blockage_rows, check_blockable, delivery_next, waiting_objectives
 
 
 class BlockabilityDecisionTest(ObjectiveFixture):
@@ -66,14 +66,67 @@ OWNER = dict(action='exhausted', actor='owner', canBlock=True, reason='A spent i
 PREPARE = dict(action='prepare', actor='coordinator', canBlock=False, reason='Prepare fresh-b.', command=['dispatch'])
 
 
-def review(gate, step, *, scope='ticket'):
-    return dict(gate=gate, scope=scope, round=f'{gate}/round-05.md', next=step)
+def review(gate, step, *, scope='ticket', **status):
+    return dict(gate=gate, scope=scope, round=f'{gate}/round-05.md', next=step, **status)
 
 
 def objective(gate, actions=('repair', 'narrow', 'continue', 'replace', 'ask'), *, can_block=False, held=False,
               dispatches=True):
     return dict(gate=gate, scope='ticket', prerequisite=f'{gate}-fix', actions=list(actions), canBlock=can_block,
                 dispatches=dispatches, retry=dict(held=held))
+
+
+class PendingReviewDecisionTest(unittest.TestCase):
+    """A review that only waits for its seats is progress. A closure report requires no disposition, so there an
+    ordinary untriaged rejection does not decide either; a dispute bound or a held attempt does (ADR-035)."""
+
+    def test_which_pending_reviews_decide_blockage(self):
+        rejected = dict(rejected=['fresh-b'], disposition=None)
+        held = dict(budgets={'contextual-a': dict(retry=None), 'fresh-b': dict(retry=dict(staleAttempt=dict(dispatch='d')))})
+        for status, step, decides, at_closure in (
+                (dict(rejected=[], disposition=None), PREPARE, False, False),
+                (dict(budgets={'contextual-a': dict(retry=None)}), PREPARE, False, False),
+                (rejected, PREPARE, True, False), (dict(rejected, disposition='artifact_defect'), PREPARE, True, True),
+                (dict(route='contextual'), PREPARE, True, True), (dict(rejected, route='contextual'), PREPARE, True, True),
+                (dict(disputeBound=True), PREPARE, True, True), (dict(rejected, disputeBound=True), PREPARE, True, True),
+                (held, PREPARE, True, True), (dict(rejected, **held), PREPARE, True, True), ({}, OWNER, True, True)):
+            with self.subTest(status=status, action=step['action']):
+                rows = [blockage_rows([], [review('code', step, **status)], **closure) for closure in ({}, dict(closure=True))]
+                self.assertEqual([len(found) for found in rows], [decides, at_closure])
+
+    def test_blocking_needs_every_deciding_row_at_a_safe_stop_and_a_named_decision(self):
+        stopped, waiting = review('code', OWNER), review('code', PREPARE, rejected=['fresh-b'])
+        repair = objective('tests')
+        check_blockable([], [{'state': 'unknown'}], None)  # ADR-005: nothing else is asked.
+        check_blockable([], [], lambda: [stopped], 'Renew reviewer A?')
+        check_blockable([objective('code', ['review'])], [], lambda: [])
+        check_blockable([], [], lambda: [review('code', PREPARE, rejected=['fresh-b'], disposition=None)], closure=True)
+        for objectives, reviews, decision, code, rows in (
+                ([], [stopped], ' ', 'decision_required', [('review', 'exhausted')]),
+                ([], [stopped, waiting], 'x', 'review_recovery', [('review', 'prepare')]),
+                ([repair], [stopped], 'x', 'recovery_required', [('objective', 'repair, narrow, continue, replace, ask')]),
+                ([repair], [waiting], 'x', 'review_recovery',
+                 [('review', 'prepare'), ('objective', 'repair, narrow, continue, replace, ask')])):
+            with self.subTest(code=code, rows=rows), self.assertRaises(Failure) as caught:
+                check_blockable(objectives, [], lambda: reviews, decision)
+            self.assertEqual((caught.exception.code, [(row['kind'], row['action']) for row in caught.exception.details['rows']]),
+                             (code, rows))
+
+    def test_every_row_and_the_delivery_s_next_action(self):
+        idle, stopped = review('code', PREPARE), review('architecture', OWNER)
+        verify = dict(eligible=True, requires=None, revision='r1', reason='Already implemented')
+        objectives = [objective('final', ['review']), objective('code'), dict(objective('final'), verifyRetained=verify),
+                      objective('architecture', ['exhausted'], can_block=True), objective('architecture', ['repair'])]
+        self.assertEqual([(row['target'], row['action'], row['actor']) for row in
+                          blockage_rows(objectives, [idle, stopped], route=ROUTE)],
+                         [('architecture/ticket architecture/round-05.md', 'exhausted', 'owner'),
+                          ('code-fix', 'waits for architecture/ticket', 'owner'),
+                          ('final-fix', 'verify_retained', 'coordinator'), ('architecture-fix', 'exhausted', 'owner'),
+                          ('architecture-fix', 'repair', 'coordinator')])
+        # The first pending review comes first, even one that decides no blockage; then the first objective.
+        self.assertEqual(delivery_next(objectives, [idle, stopped]), PREPARE)
+        self.assertEqual(delivery_next(objectives[3:], [])['action'], 'exhausted')
+        self.assertIsNone(delivery_next(objectives[:1], []))
 
 
 class WaitingObjectiveDecisionTest(unittest.TestCase):
@@ -99,8 +152,9 @@ class WaitingObjectiveDecisionTest(unittest.TestCase):
         self.blocked([tests], [architecture], 'Renew reviewer A?')
         listed, = waiting_objectives([tests], [architecture], ROUTE)
         self.assertEqual(listed['waitsFor'], dict(gate='architecture', scope='ticket', round='architecture/round-05.md'))
-
-    def test_waiting_on_a_review_in_progress_still_holds_the_ticket(self):
+        listed, = waiting_objectives([objective('architecture')], [architecture], ROUTE)
+        self.assertIsNone(listed['waitsFor'])
+        # Waiting on a review in progress still holds the ticket.
         failure = self.refused('recovery_required', [objective('code')], [review('architecture', PREPARE)])
         self.assertIn('objective code-fix: waits for architecture/ticket', str(failure))
 
@@ -110,40 +164,32 @@ class WaitingObjectiveDecisionTest(unittest.TestCase):
         # review would not unblock the code objective (Opus and Astra reviews of #186).
         code, tests = objective('code'), review('tests', OWNER)
         route = {**ROUTE, ('code', 'ticket'): (ARCHITECTURE, False)}
-        self.assertIsNone(awaited_review(code, [tests], route))
-        self.refused('recovery_required', [code], [tests], 'Renew reviewer A?', route=route)
+        for reviews in ([tests], [review('architecture', OWNER), tests]):
+            self.assertIsNone(awaited_review(code, reviews, route))
+            self.refused('recovery_required', [code], reviews, 'Renew reviewer A?', route=route)
         # Every predecessor current: admission admits the dispatch, so nothing waits.
         self.assertIsNone(awaited_review(code, [], {**ROUTE, ('code', 'ticket'): None}))
 
-    def test_independent_actionable_work_still_holds_the_ticket(self):
-        # Work on the stopped decision itself, or before it, does not wait on it.
-        architecture = review('architecture', OWNER)
-        for independent in (objective('architecture'), objective('tests')):
-            reviews = [architecture] if independent['gate'] == 'architecture' else [review('code', OWNER)]
-            route = {**ROUTE, ('tests', 'ticket'): None}
-            with self.subTest(gate=independent['gate']):
-                self.assertIsNone(awaited_review(independent, reviews, route))
-                failure = self.refused('recovery_required', [independent], reviews, 'Renew reviewer A?', route=route)
-                self.assertIn(f"objective {independent['prerequisite']}: repair", str(failure))
-
-    def test_only_an_objective_whose_every_action_dispatches_waits(self):
-        architecture = review('architecture', OWNER)
-        for case in (objective('tests', ['settle'], dispatches=False), objective('tests', ['reconcile'], dispatches=False),
-                     objective('tests', ['repair', 'ask'], dispatches=False), objective('tests', held=True)):
-            with self.subTest(actions=case['actions'], held=case['retry']['held']):
-                self.assertIsNone(awaited_review(case, [architecture], ROUTE))
-                self.refused('recovery_required', [case], [architecture], 'Renew reviewer A?')
-        # An objective at its own safe stop keeps it.
-        stopped = objective('tests', ['exhausted'], can_block=True, dispatches=False)
-        self.assertIsNone(awaited_review(stopped, [architecture], ROUTE))
-        self.blocked([stopped], [architecture], 'Renew reviewer A?')
-
-    def test_nothing_waits_without_its_decisions_route(self):
+    def test_an_objective_that_waits_on_nothing_still_holds_the_ticket(self):
         tests, architecture = objective('tests'), review('architecture', OWNER)
-        for route in (None, {('final', 'ticket'): None}):
-            with self.subTest(route=route):
-                self.assertIsNone(awaited_review(tests, [architecture], route))
-                self.refused('recovery_required', [tests], [architecture], 'Renew reviewer A?', route=route)
+        for name, case, stopped, route in (
+                ('work on the stopped decision itself', objective('architecture'), architecture, ROUTE),
+                ('work before it', tests, review('code', OWNER), {**ROUTE, ('tests', 'ticket'): None}),
+                ('settling', objective('tests', ['settle'], dispatches=False), architecture, ROUTE),
+                ('reconciling', objective('tests', ['reconcile'], dispatches=False), architecture, ROUTE),
+                ('a repair that is no dispatch', objective('tests', ['repair', 'ask'], dispatches=False), architecture, ROUTE),
+                ('a held attempt', objective('tests', held=True), architecture, ROUTE),
+                ('no route', tests, architecture, None),
+                ('a decision off the route', tests, architecture, {('final', 'ticket'): None})):
+            with self.subTest(name):
+                self.assertIsNone(awaited_review(case, [stopped], route))
+                failure = self.refused('recovery_required', [case], [stopped], 'Renew reviewer A?', route=route)
+                self.assertIn(f"objective {case['prerequisite']}: {case['actions'][0]}", str(failure))
+        # An objective at its own safe stop keeps it.
+        for actions, dispatches in ((['exhausted'], False), (['ask'], True)):
+            stopped = objective('tests', actions, can_block=True, dispatches=dispatches)
+            self.assertIsNone(awaited_review(stopped, [architecture], ROUTE))
+            self.blocked([stopped], [architecture], 'Renew reviewer A?')
 
 
 if __name__ == '__main__':

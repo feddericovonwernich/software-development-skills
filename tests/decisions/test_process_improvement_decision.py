@@ -13,6 +13,7 @@ import unittest
 
 from support import ROOT
 from support.cli import FACTORY
+from support.ticket import refuses
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib import planning
@@ -53,10 +54,9 @@ class ProcessImprovementDecisionTest(unittest.TestCase):
             with self.subTest(identifier=identifier, queue=queue):
                 readiness, _ = readiness_says_pi(identifier, queue)
                 self.assertEqual((readiness, schedule_says_pi(identifier, queue)), (pi, pi))
-
-    def test_queue_pi_on_another_type_is_a_disagreement(self):
-        _, messages = readiness_says_pi('DEM-T-001', 'PI')
-        self.assertIn('PI type and process-improvement queue must agree', messages)
+        # A PI queue on another type, or a PI type on another queue, is a disagreement.
+        for identifier, queue in (('DEM-T-001', 'PI'), ('DEM-T-001', 'process-improvement'), ('DEM-PI-001', None)):
+            self.assertIn('PI type and process-improvement queue must agree', readiness_says_pi(identifier, queue)[1])
         _, agreed = readiness_says_pi('DEM-PI-001', 'process-improvement')
         self.assertNotIn('PI type and process-improvement queue must agree', agreed)
 
@@ -64,7 +64,7 @@ class ProcessImprovementDecisionTest(unittest.TestCase):
 class PiEvidenceDecisionTest(unittest.TestCase):
     def test_allocation_files_only_evidence_readiness_accepts(self):
         # Allocation used to refuse only '...', so it filed '<observation>' or '[TBD]' that readiness rejects.
-        for value in ('The review stalled', '...', '…', '<observation>', '[TBD]'):
+        for value in ('The review stalled', '...', '…', '<observation>', '[TBD]', '', ' '):
             with self.subTest(value=value):
                 evidence = dict(EVIDENCE, observation=value)
                 try:
@@ -75,19 +75,35 @@ class PiEvidenceDecisionTest(unittest.TestCase):
                 body = planning.fill_pi_evidence(TEMPLATE.split('---\n', 2)[2], evidence)
                 self.assertEqual(allocated, not planning.pi_evidence_violations(body))
                 self.assertEqual(allocated, value == 'The review stalled')
+        for bad in (None, dict(EVIDENCE, impact=5), dict(EVIDENCE, impact='a\nb'), dict(EVIDENCE, impact='a\rb')):
+            refuses(self, 'allocation_failed', planning.require_pi_evidence, bad)
+
+    def test_an_observation_is_filed_once(self):
+        self.assertEqual(planning.filed_feedback('- Feedback entry IDs: a:1, b:2\n'), ['a:1, b:2'])
+        planning.require_unfiled({'a:1'}, {'b:1'})
+        self.assertIn('a:1', str(refuses(self, 'allocation_failed', planning.require_unfiled, {'a:1'}, {'a:1'})))
+        body = TEMPLATE.split('---\n', 2)[2]
+        self.assertIn('- Impact: An hour lost\n', planning.fill_pi_evidence(body, EVIDENCE))
+        refuses(self, 'allocation_failed', planning.fill_pi_evidence, body + '- Impact:\n', EVIDENCE)
 
 
 class PiTypeDecisionTest(unittest.TestCase):
-    def test_project_validation_and_bootstrap_accept_only_the_exact_type(self):
-        # Project validation used to check only name and level, so it accepted what bootstrap refused.
-        project = {'name': 'Demo', 'projectKey': 'DEM', 'nextTicketNumbers': {'E': 1, 'T': 1, 'PI': 1},
-                   'nextIntakeNumber': 1}
-        for definition, valid in ((TYPES['PI'], True), (dict(TYPES['PI'], color='red'), False),
-                                  ({'name': 'Product Idea', 'level': 'ticket'}, False)):
-            with self.subTest(definition=definition):
-                types = dict(TYPES, PI=definition)
+    def test_project_validation_and_bootstrap_accept_the_same_types(self):
+        # Project validation used to check only a PI type's name and level, so it accepted what bootstrap refused.
+        for types, valid in ((TYPES, True), ({}, False), (['T'], False),
+                             (dict(TYPES, PI=dict(TYPES['PI'], color='red')), False),
+                             (dict(TYPES, PI={'name': 'Product Idea', 'level': 'ticket'}), False),
+                             (dict(TYPES, R={'name': 'Request Intake', 'level': 'ticket'}), False),
+                             ({**TYPES, 'b': {'name': 'Bug', 'level': 'ticket'}}, False),
+                             ({**TYPES, 1: {'name': 'Bug', 'level': 'ticket'}}, False), (dict(TYPES, B='Bug'), False),
+                             (dict(TYPES, B={'name': ' ', 'level': 'ticket'}), False),
+                             (dict(TYPES, B={'name': 5, 'level': 'ticket'}), False),
+                             (dict(TYPES, B={'name': 'Bug', 'level': 'story'}), False)):
+            with self.subTest(types=types):
+                project = {'name': 'Demo', 'projectKey': 'DEM', 'ticketTypes': types, 'nextIntakeNumber': 1,
+                           'nextTicketNumbers': {code: 1 for code in types if code != 'R'}}
                 answers = []
-                for call, value in ((planning.validate_project, dict(project, ticketTypes=types)),
+                for call, value in ((planning.validate_project, project),
                                     (planning.bootstrap_types, types)):
                     try:
                         call(value)

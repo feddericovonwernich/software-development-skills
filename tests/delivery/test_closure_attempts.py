@@ -127,18 +127,6 @@ class ClosureAttemptTest(ClosureFixture):
         self.gate(final)
         self.check('light', [final], replay_required=False)
 
-    def test_received_producer_can_be_accepted_after_supersession(self):
-        first = Path(self.factory('round', 'create', self.record, 'architecture', '1',
-                                  '--decision', 'Design', '--binding', 'a' * 64)['round'])
-        original = self.publish(first, 'author', self.final[1], accept=False, reserve=True)
-        self.factory('round', 'create', self.record, 'architecture', '2',
-                     '--decision', 'Refine design', '--binding', 'b' * 64)
-        self.factory('handoff', 'accept', first, 'author-1', '1', '--writer', metadata(original)['writer'],
-                     '--digest', digest(original))
-        self.originals['architecture', 'ticket'] = [original]
-        self.gate(self.review('architecture', reserve=True))
-        self.factory('run', 'resume-check', self.record)
-
     def test_superseded_review_cannot_launch_or_disrupt_current_claim_and_approval(self):
         old = self.review('final', mode='light', approve=False)
         def prepare(path, writer):
@@ -161,8 +149,18 @@ class ClosureAttemptTest(ClosureFixture):
         self.gate(current)
         self.check('light', [current])
 
-    def test_historical_reviewer_original_can_still_be_reconciled(self):
-        old = self.review('architecture', approve=False)
+    def test_originals_received_before_supersession_can_still_be_accepted(self):
+        first = Path(self.factory('round', 'create', self.record, 'architecture', '1',
+                                  '--decision', 'Design', '--binding', 'a' * 64)['round'])
+        original = self.publish(first, 'author', self.final[1], accept=False, reserve=True)
+        self.factory('round', 'create', self.record, 'architecture', '2',
+                     '--decision', 'Refine design', '--binding', 'b' * 64)
+        self.factory('handoff', 'accept', first, 'author-1', '1', '--writer', metadata(original)['writer'],
+                     '--digest', digest(original))
+        self.originals['architecture', 'ticket'] = [original]
+
+        # A reviewer's original blocks its successor until it is reconciled.
+        old = self.review('architecture', approve=False, reserve=True)
         original = self.publish(Path(old['path']), 'fresh-b', self.final[1], reserve=True, accept=False)
         current = self.review('architecture', number=3, approve=False)
         self.factory('dispatch', 'prepare', current['path'], 'fresh-b', '--assignment', 'new', '--attempt', '1',
@@ -188,6 +186,9 @@ class ClosureAttemptTest(ClosureFixture):
         prepared = self.factory(*prepare, '--assignment', 'pending', '--attempt', '2')
         self.approve_round(path, self.final[1], attempt=3)
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
+        # The old decision alone freezes its producers, before a new tests round exists.
+        self.factory('handoff', 'accept', producer, 'author-1', '1', '--writer', metadata(late)['writer'],
+                     '--digest', digest(late), status=1, violation='invalid_route')
         tests = self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix'))
         self.rerun('after-frozen')
         rounds = [architecture, tests, self.review('code')]
@@ -298,41 +299,28 @@ class ClosureAttemptTest(ClosureFixture):
         self.gate(final, 1)
         self.check('light', [final], publish=False, status=1)
 
-    def test_historical_manifest_and_superseded_attempt_evidence_remain_bound(self):
+    def test_superseded_manifest_verdicts_and_evidence_remain_immutable(self):
         extra = self.retain('reviewer.log', 'Reviewer observation')
         inputs = {**self.final[0], 'evidence': [self.final[1], extra]}
         old = self.review('final', mode='light', inputs=(inputs, extra))
         self.gate(old)
         current = self.review('final', mode='light', number=3)
         path = Path(current['path'])
+        first = Path(metadata(path)['assignments'][0]['outcome'])  # Never claimed, unlike the second.
         attempt = self.retain('attempt.log', 'Rejected earlier candidate')
-        self.publish(path, 'independent', attempt, attempt=2, verdict='REQUEST_CHANGES')
+        second = self.publish(path, 'independent', attempt, attempt=2, reserve=True, verdict='REQUEST_CHANGES')
         self.publish(path, 'independent', self.final[1], attempt=3)
         self.check('light', [current])
         self.factory('run', 'resume-check', self.record)
-        for original in (self.delivery / extra['path'], Path(old['manifest']), self.delivery / attempt['path']):
+        for original in (self.delivery / extra['path'], Path(old['manifest']), self.delivery / attempt['path'],
+                         first, second):
             with self.subTest(original=original):
                 raw = original.read_bytes()
                 original.write_bytes(b'{}')
                 self.factory('run', 'resume-check', self.record, status=1)
+                if original in (first, second):
+                    self.factory('review', 'check', path, '--binding', current['binding'], status=1)
                 self.gate(current, 1)
                 self.check('light', [current], publish=False, status=1)
                 original.write_bytes(raw)
         self.check('light', [current], publish=False)
-
-    def test_superseded_accepted_verdicts_remain_immutable_with_or_without_claim(self):
-        light = self.review('final', mode='light')
-        path = Path(light['path'])
-        first = Path(metadata(path)['assignments'][0]['outcome'])
-        second = self.publish(path, 'independent', self.final[1], attempt=2, reserve=True)
-        self.publish(path, 'independent', self.final[1], attempt=3)
-        self.check('light', [light])
-        for old in (first, second):
-            original = old.read_bytes()
-            old.write_text('lost')
-            self.factory('run', 'resume-check', self.record, status=1)
-            self.factory('review', 'check', path, '--binding', light['binding'], status=1)
-            self.gate(light, 1)
-            self.check('light', [light], publish=False, status=1)
-            old.write_bytes(original)
-        self.check('light', [light], publish=False)

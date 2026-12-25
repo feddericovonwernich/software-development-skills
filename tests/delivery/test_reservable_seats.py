@@ -85,6 +85,7 @@ class ReservableSeatsTest(unittest.TestCase):
         self.assertTrue(interrupted_preparation(pending, stall, {registration('/b', 'q', 'other', 3)}))
         self.assertFalse(interrupted_preparation(pending, stall, {registration('/b', 'q', 'b', 3)}))
         self.assertFalse(interrupted_preparation(pending, dict(stall, attempt=4), set()))
+        self.assertFalse(interrupted_preparation(None, stall, set()))
         # A reservation never prepared never launched only on a superseded key (astra round 11).
         strategy = dict(assignment='b', attempt=3, disposition='strategy')
         self.assertFalse(interrupted_preparation(strategy, stall, set()))
@@ -96,8 +97,30 @@ class ReservableSeatsTest(unittest.TestCase):
         for disposition in ('resolved', 'unknown'):
             with self.subTest(disposition=disposition), self.assertRaises(Failure):
                 check_registered(dict(stall, disposition=disposition), older, older, interrupted=True)
-        with self.assertRaises(Failure):
-            check_registered(stall, [dict(prerequisite='p', role='contextual-a', accepted=False)], [])
+
+    def test_a_record_names_an_attempt_its_prerequisite_dispatches(self):
+        from factorylib.delivery.retry import check_registered
+        mine = dict(prerequisite='q', role='fixer', accepted=True)
+        verdict = dict(mine, role='fresh-b')
+        for disposition, registrations, dispatched, refusal in (
+                ('stalled', [mine], [mine], None),
+                ('resolved', [verdict], [verdict], None),
+                ('stalled', [dict(verdict, accepted=False)], [verdict], None),
+                ('stalled', [verdict], [verdict], 'review_not_stall: A rejected review is not a stall'),
+                ('resolved', [], [], None),
+                ('strategy', [], [mine], None),
+                ('resolved', [], [mine], 'retry_unregistered: Record retries only for an attempt dispatched under this'),
+                ('strategy', [dict(mine, prerequisite='p')], [mine],
+                 'retry_unregistered: The attempt is dispatched under another prerequisite')):
+            fields = dict(prerequisite='q', disposition=disposition)
+            with self.subTest(disposition=disposition, registrations=registrations, dispatched=dispatched):
+                if refusal is None:
+                    check_registered(fields, registrations, dispatched)
+                else:
+                    with self.assertRaises(Failure) as caught:
+                        check_registered(fields, registrations, dispatched)
+                    self.assertTrue(f'{caught.exception.code}: {caught.exception}'.startswith(refusal), caught.exception)
+
     def test_a_strategy_names_an_assignment_the_continuation_can_take(self):
         # Astra rounds 13 and 14: before the rule, A ran review-first on P, then two never-launched continuations on
         # Q. The series' predecessor, under any prerequisite, decides; a never-launched assignment does not.

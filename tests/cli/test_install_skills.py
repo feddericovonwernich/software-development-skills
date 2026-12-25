@@ -11,22 +11,16 @@ from support.install import InstallFixture, REMOVED_SKILL, SKILL
 
 
 class InstallSkillTest(InstallFixture):
-    def test_install_creates_relative_links_for_all_factory_skills(self):
+    def test_install_creates_relative_links_for_all_factory_skills_in_both_harnesses(self):
         self.install()
         skills = self.src('skills/software-development')
         names = {p.parent.name for p in skills.glob('*/SKILL.md')}
         self.assertTrue(names)
-        for name in names:
-            with self.subTest(name=name):
-                self.assert_skill_link(name)
-
-    def test_install_links_every_factory_skill_for_claude_code_lanes_too(self):
         # ADR-030: a Claude Code lane discovers the project's skills in .claude/skills, as OMP does in .omp/skills.
-        self.install()
-        names = {p.parent.name for p in self.src('skills/software-development').glob('*/SKILL.md')}
         self.assertEqual({p.name for p in (self.target / '.claude/skills').iterdir()}, names)
         for name in names:
             with self.subTest(name=name):
+                self.assert_skill_link(name)
                 self.assert_skill_link(name, '.claude')
         manifest = json.loads((self.factory / '.install-manifest.json').read_text())['files']
         for name in names:

@@ -15,7 +15,7 @@ from support.vault import INTAKE, TICKET, ticket_project
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _restart, recovery
+from factorylib.cli import _durable, _restart, recovery
 from factorylib.core import Failure
 
 
@@ -85,13 +85,19 @@ class RecoveryTest(unittest.TestCase):
         retired = self.cli('recovery', 'retire', *self.decide, *self.clear)
         self.assertEqual(retired, self.cli('recovery', 'retire', *self.decide, *self.clear))
         self.cli(*self.check, status=1, violation='ticket_not_eligible')
-        self.git('branch', '-M', 'main')
-        self.git('tag', 'main')
-        self.cli('recovery', 'adopt', *self.decide, status=1, violation='base_branch')
+        self.note.unlink()
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='invalid_ticket')
+        self.note.write_bytes(original)
+        for branch in ('master', 'main'):
+            self.git('branch', '-M', branch)
+            self.git('tag', branch)
+            self.cli('recovery', 'adopt', *self.decide, status=1, violation='base_branch')
         self.git('switch', '-qc', 'csv-recovery-plan')
         adopted = self.cli('recovery', 'adopt', *self.decide)
         self.assertEqual(adopted['previous'], retired['digest'])
+        repair = ('ticket', 'reconcile-blocked', 'demo', self.ticket, '--authorize', '--reason', 'Repair')
         self.git('switch', '-q', 'main')
+        self.cli(*repair, status=1, violation='base_branch')
         self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight',
                  '--authorize', '--reason', 'start', status=1, violation='base_branch')
         self.git('switch', '-q', 'csv-recovery-plan')
@@ -111,6 +117,13 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*launch, status=1)
         successor = self.base / 'new delivery'
         self.git('worktree', 'add', '-qb', 'next-delivery', successor)
+        dispatch = Path(prepared['dispatch'])
+        first = dispatch.read_bytes()
+        dispatch.write_bytes(first.replace(b'attempt: 1', b'attempt: 2'))
+        with self.assertRaises(Failure) as refused:
+            recovery.check_start(self.root, self.ticket, layout.RUN, successor, self.factory)
+        self.assertEqual(refused.exception.code, 'invalid_recovery')
+        dispatch.write_bytes(first)
         with patch.object(self, 'root', successor):
             self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory,
                      '--owner', prepared['orchestrator'], status=1, violation='recovery_drift')
@@ -133,6 +146,9 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*reserve, prepared['sha256'], status=1, violation='launch_conflict')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],
                  status=1, violation='launch_conflict')
+        # Even before a valid pin exists the successor's locator must be checked.
+        Path(prepared['record']).mkdir()
+        self.cli(*repair, status=1, violation='invalid_layout')
 
     def test_a_retired_orphan_whose_note_moved_on_starts_over_and_is_then_adopted(self):
         ready = self.note.read_bytes()
@@ -145,7 +161,8 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*restart, *self.clear, status=1, violation='recovery_hold')  # Not retired yet.
         self.cli('recovery', 'retire', *self.decide, *self.clear)
         self.cli('recovery', 'adopt', *self.decide, status=1)
-        started = self.cli(*restart)
+        started = self.save(self.prepared, *restart)
+        self.assertIn('factory recovery adopt', ' '.join(json.loads(self.prepared.read_bytes())['judgment_required']))
         self.assertEqual(self.note.read_bytes(), ready)
         self.git(*commit)
         self.cli(*self.check, status=1, violation='ticket_not_eligible')  # Held until it is adopted.
@@ -209,6 +226,21 @@ class RecoveryTest(unittest.TestCase):
             finally:
                 active.communicate(b'\n')
         self.assertEqual(self.cli(*self.status)['state'], 'preserved')
+        # A lost checkout's retained outcome can still veto retirement after the process exits.
+        quarantine = self.base / 'quarantine'
+        quarantine.rename(self.old)
+        record = self.old / layout.RUNS / 'lost/factory' / self.ticket / 'delivery.json'
+        outcome = record.with_name('outcome-01.md')
+        outcome.write_text('---\nstatus: COMPLETE\n---\nDelivered\n')
+        _durable._append(self.old, 'lost', 'journal init', {record.parent.parent / 'factory-run.md': None})
+        self.old.rename(quarantine)
+        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='invalid_recovery')
+        quarantine.rename(self.old)
+        _durable._append(self.old, 'lost', 'layout pin', {record: None})
+        _durable._append(self.old, 'lost', 'assignment submit-ticket', {outcome: None})
+        self.old.rename(quarantine)
+        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
+        self.assertEqual(self.cli(*self.status)['state'], 'preserved')
 
     def test_missing_locator_never_clears_unknown_effect(self):
         held = self.cli('recovery', 'hold', *self.source)
@@ -218,10 +250,16 @@ class RecoveryTest(unittest.TestCase):
         item = dict(id='DEM-T-002', active=False, status='Ready', queue=None, confirmed=True,
                     planning_verified=True, pi_authorized=False, dependencies=[], writes=[], effects=['notify'])
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        hidden = holds.parent.rename(self.base / 'old-delivery')
+        self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
+        holds.parent.symlink_to(hidden)
+        self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
+        holds.parent.unlink()
+        hidden.rename(holds.parent)
         self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
         self.cli('recovery', 'refresh', *self.source, '--authorized-by', 'owner', '--reason', 'Late effect hold',
                  '--previous', held['digest'])
-        self.preserve()
+        saved = self.preserve()
         self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
         evidence = holds.parent / 'round/evidence/status'
         evidence.parent.mkdir(parents=True)
@@ -230,6 +268,15 @@ class RecoveryTest(unittest.TestCase):
         resolution.write_text('---\nsequence: 2\naction: resolve\nattempt: replay\nauthorized: true\n'
                               f'evidence: round/evidence/status\nsha256: {journal.digest(evidence)}\n---\n')
         self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['eligible'])
+        # Older decisions bind the hold ledger through the snapshot, not a separate event list.
+        del saved['source']['hold_events']
+        self.assertEqual(recovery.surviving_holds(saved)[0]['state'], 'resolved')
+        self.assertEqual(recovery.surviving_holds(dict(saved, snapshot='0' * 64)), [{'state': 'unknown'}])
+        manifest = Path(saved['archive']) / 'manifest.json'
+        original = manifest.rename(self.base / 'manifest.json')
+        manifest.symlink_to(original)
+        self.assertEqual(recovery.surviving_holds(saved), [{'state': 'unknown'}])
+        original.replace(manifest)
         status = self.cli(*self.status)
         self.cli('recovery', 'refresh', *self.source, '--authorized-by', 'owner', '--reason', 'Checked evidence',
                  '--previous', status['digest'])
@@ -244,6 +291,19 @@ class RecoveryTest(unittest.TestCase):
         self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch',
                  status=1, violation='recovery_hold')
         event, = (self.root / '.git/software-factory/v1/recovery' / self.ticket).glob('*.json')
+        ledger = event.parent
+        held = ledger.rename(self.base / 'held')
+        ledger.symlink_to(held)
+        self.cli('recovery', 'status', self.ticket, status=1, violation='invalid_recovery')
+        ledger.unlink()
+        ledger.mkdir()
+        self.cli('recovery', 'status', self.ticket, status=1, violation='invalid_recovery')
+        entry = ledger / 'entry'
+        entry.mkdir()
+        self.cli('recovery', 'status', self.ticket, status=1, violation='invalid_recovery')
+        entry.rmdir()
+        ledger.rmdir()
+        held.rename(ledger)
         event.chmod(0o600)
         event.write_bytes(event.read_bytes() + b' ')
         event.chmod(0o400)

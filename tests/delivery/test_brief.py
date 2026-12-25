@@ -70,6 +70,13 @@ class BriefTest(unittest.TestCase):
         brief = Path(pin['ticket_run'])
         original = brief.read_bytes()
         args = ('run', 'brief', pin['record'], '--body', self.body)
+        self.cli('run', 'handover', pin['record'], '--attempt', '2', '--owner', 'other',
+                 '--dispatch-sha256', '0' * 64, status=1, violation='dispatch_identity')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_DISPATCH=str(self.body)):
+            self.cli(*args, status=1, violation='execution_stale')
+        brief.write_bytes(original.replace(b'renewals: []', b'renewals: [null]'))
+        self.cli(*args, status=1, violation='invalid_route')
+        brief.write_bytes(original)
         for env in ({'SOFTWARE_FACTORY_COMPONENT': 'worker'}, {'SOFTWARE_FACTORY_WORKER_NAME': 'other'},
                     {'SOFTWARE_FACTORY_DELIVERY_RECORD': str(self.record)}):
             with patch.dict(os.environ, env):
@@ -118,6 +125,11 @@ class BriefTest(unittest.TestCase):
             self.assertIn(f'`{self.planning}` at `HEAD`', brief.read_text())
             self.cli(*args)
             before = brief.read_bytes()
+            # The initial attempt cannot take over, even before a damaged history can be inspected.
+            brief.write_bytes(before.replace(b'renewals: []', b'renewals: [null]'))
+            self.cli('run', 'handover', self.record, '--attempt', '1', '--owner', 'worker-1',
+                     '--dispatch-sha256', '0' * 64, status=1, violation='dispatch_identity')
+            brief.write_bytes(before)
             replacement = self.dispatch(2)
             self.cli(*args, status=1, violation='invalid_resume')
             self.assertEqual(brief.read_bytes(), before)

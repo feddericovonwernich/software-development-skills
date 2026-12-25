@@ -44,11 +44,35 @@ test('block any protected target in a patch before mutation, including aliases a
     expect(check({ input: `@@:open app.py\n@@:find\na\n@@:rep\nb\n@@:open ${path}\n@@:find\nx\n@@:rep\ny` }, 'edit')?.reason).toContain('factory_submit_outcome');
   }
   expect(check({ patch: `*** Update File: ok\n*** Move to: ${state}/verdict.md` }, 'apply_patch')?.block).toBe(true);
+  expect(check({ patch: '*** Add File: notes.md' }, 'apply_patch')).toBeUndefined();
+  expect(check({ input: '*** Update File: notes.md' }, 'edit')).toBeUndefined();
+  expect(check({ files: ['app.ts', { path: 'test.ts' }] }, 'ast_edit')).toBeUndefined();
+  for (const target of [`${state}/ticket-run.md`, { path: `${state}/ticket-run.md` }, {}, '']) {
+    expect(check({ files: ['app.ts', target] }, 'ast_edit')?.block).toBe(true);
+  }
   expect(check({}, 'edit')?.block).toBe(true);
   expect(check({ path: `${state}/ticket-run.md` }, 'read')).toBeUndefined();
   for (const path of ['wordcount.py', 'obsidian-vault/docs/guide.md', `${state}/scratch/author1/log`, `${state}/feedback/author1.md`]) {
     expect(check({ path })).toBeUndefined();
   }
+});
+
+test('writable exceptions belong to this run, checkout, role and exact destination', () => {
+  const worker = policy();
+  for (const path of ['.sdlc/orchestrations', `${state}-old/scratch/author1/log`, `other/${state}/scratch/author1/log`,
+    `${state}/scratch/author1`, `${state}/feedback/author1.md/extra`, `${state}/factory/factory-run.md`,
+    `${state}/other/author1.md`, `${state}/factory/author1/log`, `other/${state}/feedback/author1.md`, '~/.software-factory/settings']) {
+    expect(worker({ path })?.block).toBe(true);
+  }
+  expect(worker({ path: '.sdlc/orchestrations-notes/draft' })).toBeUndefined();
+  expect(worker({ path: pathToFileURL(join(cwd, state, 'scratch/author1/notes')).href })).toBeUndefined();
+  expect(policy('ticket_orchestrator')({ path: `${state}/feedback/author1.md` })?.block).toBe(true);
+  delete process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID;
+  const factory = policy('factory_orchestrator');
+  expect(factory({ path: `${state}/scratch/factory_orchestrator/draft` })).toBeUndefined();
+  expect(factory({ path: `${state}/feedback/undefined.md` })?.block).toBe(true);
+  for (const path of [`other/${state}/factory/factory-run.md`, `${state}/factory/factory-run.md/sub`,
+    `${state}/factory/other.md`, `${state}/other/factory-run.md`]) expect(factory({ path })?.block).toBe(true);
 });
 
 test('a shared feedback exception is bound to the authorized planning checkout', () => {

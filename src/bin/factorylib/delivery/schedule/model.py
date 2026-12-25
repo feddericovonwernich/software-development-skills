@@ -207,7 +207,7 @@ def write_scope(values):
     candidates = []
     unknown = False
     for value in values:
-        if not isinstance(value, str) or not value.strip() or any(c in value for c in '*?[]') or not posixpath.isabs(value):
+        if not isinstance(value, str) or not posixpath.isabs(value) or any(c in value for c in '*?[]'):
             unknown = True
         else:
             candidates.append(value)

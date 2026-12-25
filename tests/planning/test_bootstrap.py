@@ -140,7 +140,7 @@ class FactoryBootstrapTest(unittest.TestCase):
 
     def test_rejects_symlinks_including_broken_and_approved_destinations(self):
         for destination in (self.folder, self.app):
-            for target in (self.base / 'missing', self.base / 'planning'):
+            for target in (self.base / 'missing', self.base / 'planning', destination.parent / 'other'):
                 with self.subTest(destination=destination, target=target):
                     destination.symlink_to(target, target_is_directory=True)
                     options = ('--reuse', self.app) if destination == self.app else ()
@@ -153,6 +153,7 @@ class FactoryBootstrapTest(unittest.TestCase):
         self.app.mkdir()
         (self.app / 'source').write_text('in progress')
         before = self.snapshot(self.app)
+        self.bootstrap('check', ok=False)
         self.bootstrap('init', ok=False)
         self.bootstrap('init', '--reuse', self.workspace, ok=False)
         self.bootstrap('init', '--reuse', 'implementation/new-app', ok=False)

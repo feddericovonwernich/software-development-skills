@@ -89,9 +89,10 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.log.write_text('Reverted to the earlier implementation')
         self.reject_completion()
 
-    def test_settled_partial_continues(self):
+    def test_settled_partial_continues_in_one_reservation(self):
         self.partial_storage()
         state = self.settled(4)
+        self.assertEqual(self.inspect(), state)
         self.assertIn('continue', state['actions'])
         self.assertFalse(state['canBlock'])
         self.assertEqual(state['nextStep']['id'], 'storage')
@@ -99,6 +100,13 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.prepare(5, prerequisite='replacement', violation='objective_changed')
         self.prepare(5, '--write-scope', 'other.py', violation='invalid_steps')
         self.advance(5, 'storage')
+        self.call('dispatch', 'reserve', self.dispatch, '--digest', digest(Path(self.dispatch)),
+                  status=1, violation='dispatch_held')
+        self.prepare(6, violation='objective_pending')
+        pending = self.inspect()
+        self.assertEqual(pending['actions'], ['reconcile'])
+        self.assertEqual([r['dispatch'] for r in pending['retry']['records'] if r.get('verified_progress')],
+                         [self.dispatch])
         self.storage()
         self.advance(6, 'integrate')
         self.integrate()
@@ -118,49 +126,39 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.record(6, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON, violation='upgrade_not_allowed')
         self.escalation(6)
 
-    def test_resume_partial_reserves_once(self):
-        self.partial_storage()
-        state = self.settled(4)
-        self.assertEqual(self.inspect(), state)
-        self.advance(5, 'storage')
-        self.call('dispatch', 'reserve', self.dispatch, '--digest', digest(Path(self.dispatch)),
-                  status=1, violation='dispatch_held')
-        self.prepare(6, violation='objective_pending')
-        pending = self.inspect()
-        self.assertEqual(pending['actions'], ['reconcile'])
-        self.assertEqual([r['dispatch'] for r in pending['retry']['records'] if r.get('verified_progress')],
-                         [self.dispatch])
-        self.storage()
-
-    def test_interrupted_progress_preparation_requires_original_change(self):
+    def test_partial_progress_unlocks_an_exhausted_dispatch_only_while_its_product_stands(self):
         from factorylib._layout import layout
         from factorylib.cli.retry import dispatch_slot
         self.partial_storage()
         self.settled(4)
+        original = self.product.read_bytes()
+        self.product.unlink()
+        self.assertNotIn('continue', self.inspect()['actions'])
+        self.prepare(5, violation='objective_held')
+        self.product.write_bytes(original)
         dispatch = layout('paths', str(self.f.record), 'final', '1', '--role', 'author',
                           '--attempt', '5', '--worktree', str(self.f.root))['dispatch']
         with dispatch_slot(self.f.delivery, 'counts', 'counts-5', 5, dispatch, 'worker', progress=True):
             pass  # Interrupted between reservation and publishing dispatch.
-        original = self.product.read_bytes()
         self.product.unlink()
         self.prepare(5, violation='objective_held')
         self.product.write_bytes(original)
-        self.advance(5, 'storage')
-        self.storage()
 
-    def test_progress_and_holds_are_rechecked_before_claim(self):
-        self.partial_storage()
-        self.settled(4)
+        # Prepared at last; the claim asks again.
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'counts',
                              '--assignment', 'counts-5', '--attempt', '5', '--body', self.body)
+        self.assertEqual(metadata(Path(prepared['dispatch']))['step'], 'storage')
         reserve = ('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
-        original = self.product.read_bytes()
         self.product.unlink()
         self.call(*reserve, status=1, violation='dispatch_stale')
         self.product.write_bytes(original)
         self.call('hold', 'record', self.f.record, 'replay-1', '--effect', 'ledger')
         self.call(*reserve, status=1, violation='objective_held')
         self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
+        proof = metadata(self.original)['evidence'][0]
+        self.call('hold', 'resolve', self.f.record, 'replay-1', '--authorized', '--evidence', proof['path'],
+                  '--sha256', proof['sha256'])
+        self.assertEqual(self.call(*reserve)['model'], UPGRADE)
 
     def test_interrupted_repair_rebinds_only_surviving_product(self):
         self.prepare(1, '--steps', self.plan())
@@ -195,13 +193,6 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.prepare(8, role='fixer')
         self.log.write_text('No further product change')
         self.reject_completion()
-
-    def test_partial_drift_cannot_unlock_an_exhausted_dispatch(self):
-        self.partial_storage()
-        self.settled(4)
-        self.product.unlink()
-        self.assertNotIn('continue', self.inspect()['actions'])
-        self.prepare(5, violation='objective_held')
 
     def test_repeated_partial_work_before_halt_counts_as_stalls(self):
         for n in (1, 2, 3):

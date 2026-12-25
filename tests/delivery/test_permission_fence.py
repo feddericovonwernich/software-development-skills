@@ -8,10 +8,12 @@ import unittest
 from unittest.mock import patch
 
 from support.cli import FACTORY
+from support.execution import authority
+from support.run_layout import RunLayoutFixture
 from support.permissions import PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _ledger, _permissions, assignment, execution
+from factorylib.cli import _ledger, _permissions, assignment, dispatch, execution
 from factorylib.core import Failure
 
 
@@ -86,7 +88,37 @@ class LaunchFenceTest(PermissionsFixture):
         self.withdraw('next-ticket', ticket=self.ticket)
         self.cli(*self.reserve, status=1, violation='permission_required')
         self.grant('next-ticket', tickets=[self.ticket])
-        self.cli(*self.reserve)
+        with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
+            launch = self.cli(*self.reserve)
+        RunLayoutFixture.layout(self, 'pin', self.run_id, self.ticket, self.worktree, '--factory-run', self.factory)
+        record, owner = launch['record'], launch['dispatch']
+        retire = ('execution', 'retire', owner, '--execution-id', launch['execution_id'], '--generation', '1',
+                  '--authorized', '--writer-inactive', '--reason', 'The owner exited before the worker started')
+        with patch.object(self, 'root', self.worktree):
+            with patch.dict(os.environ, authority(launch)):
+                self.cli('execution', 'activate', owner)
+                self.cli('run', 'init', self.run_id, self.ticket, '--record', record, '--owner', self.orchestrator)
+                self.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
+                         '--replay-required', '--reason', 'Replay owner')
+                ledger = self.cli('round', 'create', record, 'final', '1', '--mode', 'light',
+                                  '--binding', 'a' * 64, '--decision', 'Count the runs')
+                prepared = self.cli('dispatch', 'prepare', ledger['round'], 'author', '--assignment', 'counts',
+                                    '--attempt', '1', '--body', self.body)
+                self.cli(*retire, status=1, violation='execution_stale')
+            self.cli(*retire)
+            worker = prepared['dispatch']
+            with patch.dict(os.environ, authority(launch)):
+                self.cli('continuity', 'worker', worker, status=1, violation='execution_stale')
+            self.cli('assignment', 'submit-ticket', record, '--body', self.body, status=1, violation='execution_stale')
+            with self.assertRaises(Failure) as refused:
+                dispatch.inspect(SimpleNamespace(root=self.worktree, dispatch=worker, reserve=True,
+                                                 digest=prepared['sha256'], review_token=None))
+            self.assertEqual(refused.exception.code, 'execution_stale')
+            self.assertFalse(os.path.lexists(worker + '.launch.json'))
+            # The current scheduler may still settle an unlaunched assignment of the retired owner.
+            self.cli('dispatch', 'settle', worker, '--authorized', '--never-launched', '--reason', 'Owner retired')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--reason', 'Start',
+                 '--to', 'In Progress', '--preflight', status=1, violation='execution_stale')
 
     def test_the_launch_needs_the_intake_that_the_dispatch_names(self):
         note = self.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'

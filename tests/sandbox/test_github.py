@@ -135,13 +135,10 @@ class GitHubTest(unittest.TestCase):
         for path in (self.root / 'state').rglob('*'):
             self.assertNotIn('gho_', path.read_text() if path.is_file() else '')
 
-    def test_a_name_the_factory_already_commits_with_stays(self):
+    def test_only_a_successful_login_replaces_credentials_and_the_commit_identity_stays(self):
         self.home('one', '.gitconfig').write_text('[user]\n\tname = Someone\n\temail = some@one.example\n')
         self.login('one', A)
         self.assertEqual(self.git('one'), ['Someone', 'some@one.example'])
-
-    def test_a_new_login_takes_the_place_of_the_earlier_one_and_a_failed_one_does_not(self):
-        self.login('one', A)
         self.login('one', '', fails='GitHub gave no login')
         self.server.answers = False
         self.login('one', B, fails='does not say whose login it is')
@@ -153,6 +150,7 @@ class GitHubTest(unittest.TestCase):
         self.login('one', B)
         self.assertIn(B, self.held('one'))
         self.assertNotIn(A, self.held('one'))
+        self.assertEqual(self.git('one'), ['Someone', 'some@one.example'])
 
     def test_nothing_asks_github_to_revoke_a_login(self):
         # It ends every login of gh its owner has, also the one of this machine (ADR-042).

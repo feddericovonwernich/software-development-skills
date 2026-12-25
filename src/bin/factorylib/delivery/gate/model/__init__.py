@@ -17,17 +17,17 @@ from .paths import (
     ancestor_name, gate_folder, posix_path,
 )
 from .rounds import (
-    ROUTE_FLAGS, accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal,
+    accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal,
     check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs,
-    record_decision, renewal_boundary, route_change, validate_history,
+    record_decision, route_change, validate_history,
 )
 from .bindings import (
-    BINDING_CATEGORIES, MANIFEST_KEYS, binding_digest, binding_drift, binding_entry, binding_impact,
+    binding_digest, binding_drift, binding_entry, binding_impact,
     binding_reference, bound_categories, check_draft_manifest, is_digest, manifest_shape_valid, safe_relative,
     snapshot_revision, technical_artifact, technical_digest, valid_revision,
 )
 from .reviews import (
-    REVIEWERS, UNAPPROVED, VERDICTS, associate, candidate_evidence, check_current_binding,
+    REVIEWERS, VERDICTS, associate, candidate_evidence, check_current_binding,
     check_expected_binding, check_independence, check_latest_handoff, check_ledger, check_linked,
     check_producer_order, check_producing_roles, check_production, check_review_evidence, check_review_inputs,
     check_review_round, code_boundaries, evidence_start, executable, latest_seats, link_producers,
@@ -36,34 +36,34 @@ from .reviews import (
 from .sequence import (
     active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
-    check_proof, check_renewable, check_round_record, current_target, frozen_keys, gate_sequence,
+    check_renewable, check_round_record, current_target, frozen_keys, gate_sequence,
     held_prerequisites, path_mode, production_prefix, renewal_start, renewed, sequence_prefix,
     superseded_decisions, unsatisfied_predecessor, verify_sequence,
 )
 from .preflight import (
-    PROOF_RULE, REMEDIES, check_review_ready, matches_baseline, predecessor_field, proof_findings, proof_outputs, renewal_findings,
-    review_preflight, slice_green_findings, slice_predecessor, staged_test_findings,
+    PROOF_RULE, check_review_ready, matches_baseline, predecessor_field, proof_findings, proof_outputs, renewal_findings,
+    review_preflight, slice_predecessor, staged_test_findings,
 )
 from .series import (
-    CAUSES, LAUNCH_ACTIONS, admit_contextual, check_contextual_dispatch, check_continuation, check_fresh_session,
+    admit_contextual, check_contextual_dispatch, check_continuation, check_fresh_session,
     check_fresh_writer, check_launch, check_restart, check_restart_approval, check_retry_model,
     check_review_token, check_settlement, check_successor, contextual_recommendation, contextual_route,
     expected_reservation, fingerprint, first_route, impossible_contextual, owner_approved, series_decision,
     ledger_facts, replaces, unsettled, unsettled_turn, unstarted, valid_host,
 )
 from .status import (
-    SEAT_STATES, look_status, obligations_footer, review_obligations, review_status, unsettled_review,
+    look_status, obligations_footer, review_obligations, review_status, unsettled_review,
 )
 from .last_look import check_look_due, current_look, look_subject
 from .dispositions import (
-    DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, check_disposition, check_dispute_bound, corrections,
-    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, open_disputes, prior_disputes,
+    DISPOSITIONS, DISPUTED, REJECTING, check_disposition, check_dispute_bound, corrections,
+    current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     rejecting, rejection_route,
 )
 from .checked import (
-    ANSWERS, ROUND_LIMIT, RULING_RULE, answer_reason, answered_items, blocking, built_on, carried_gaps, check_answer,
+    ANSWERS, RULING_RULE, answer_reason, blocking, carried_gaps, check_answer,
     check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit, checked_decision, fixer_gaps,
-    is_checked, may_approve, open_items, owed, pins_ruling, round_answer, ruling_route, standing, to_resolve, unpinned_limit,
+    is_checked, open_items, owed, pins_ruling, round_answer, ruling_route, standing, to_resolve, unpinned_limit,
     unruled_findings,
 )
 from .answers import (

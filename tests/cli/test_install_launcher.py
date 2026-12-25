@@ -42,6 +42,11 @@ class InstallLauncherTest(InstallFixture):
         # A checkout with no project key leaves the coordinator unnamed under the plain label (ADR-044).
         self.assertIn('--label Software Factory --env', calls[1])
         self.assertFalse([call for call in calls if call.startswith('agent')])
+        self.assertEqual((result.stdout, calls[-1]), ('', ''))
+        result, calls = start_factory(self.src('bin/start-software-factory'), self.root, env=dict(HERDR_ENV='1'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('launched in this Herdr, in pane test:pane of the workspace "Software Factory"', result.stdout)
+        self.assertTrue(calls[-1].startswith('pane run test:pane'), calls)
 
     def test_a_factory_in_a_container_uses_the_langfuse_its_container_forwards(self):
         # ADR-042: the host prepares Langfuse, and its database passwords never enter the container.
@@ -122,15 +127,6 @@ class InstallLauncherTest(InstallFixture):
         self.assertIn('--label Software Factory - DEM --env', create)
         # Then the launcher attaches to Herdr, with no arguments.
         self.assertEqual(calls[-3:], ['agent get dem-factory', 'agent rename test:pane dem-factory', ''])
-
-    def test_inside_herdr_it_says_where_the_coordinator_is_and_opens_no_second_one(self):
-        launcher = self.src('bin/start-software-factory')
-        result, calls = start_factory(launcher, self.root, env=dict(HERDR_ENV='1'))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('launched in this Herdr, in pane test:pane of the workspace "Software Factory"', result.stdout)
-        self.assertTrue(calls[-1].startswith('pane run test:pane'), calls)
-        result, calls = start_factory(launcher, self.root)
-        self.assertEqual((result.returncode, result.stdout, calls[-1]), (0, '', ''))
 
     def test_a_fresh_coordinator_resumes_an_existing_run(self):
         # A fresh session reconciles the run whose journal pins its tickets, never another run (ADR-036).

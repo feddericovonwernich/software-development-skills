@@ -25,6 +25,7 @@ from support.handoff import metadata
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib._layout import layout
 from factorylib.cli import gate, review
+from factorylib.core import Failure
 from factorylib.delivery.gate import check_independence
 
 
@@ -49,6 +50,14 @@ class RoundApprovalDecisionTest(ClosureFixture):
         later = str(self.later)
         self.assertEqual({review._validate(later, item['assignment'], item['attempt'])[0]['verdict']
                           for item in metadata(self.later)['assignments']}, {'APPROVED'})
+        self.factory('review', 'check', later, '--binding', 'not-a-digest', status=1, violation='invalid_binding')
+        # A review cannot derive a production history from its own round or later rounds.
+        brief = metadata(self.delivery / 'ticket-run.md')
+        fields = dict(metadata(self.later), round=3)
+        inputs = json.loads(Path(fields['manifest']).read_bytes())
+        with self.assertRaises(Failure) as refused:
+            review.producers(fields, brief, brief['rounds'][:-1], self.opened, inputs, derive=True)
+        self.assertEqual(refused.exception.code, 'invalid_round')
         self.assertTrue(review.approval(later, metadata(self.later)['binding'])['approved'])
         self.assertEqual(gate._test_approval(self.opened, ('tests', 'ticket'), {})[1], later)
         with patch.object(review, 'check_independence', self.not_independent):

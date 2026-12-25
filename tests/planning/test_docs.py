@@ -16,6 +16,9 @@ class DocsValidationTest(InspectionFixture):
         service.mkdir()
         (service / 'api.py').write_text('def serve(): return 42')
         args = ('docs', 'validate', 'demo', '--implementation-root', f'api={service}')
+        for root in (f'api={service}', 'other=relative', f'other={service}/missing'):
+            report = self.inspect(*args, '--implementation-root', root, status=1)
+            self.assertEqual(report['violations'][0]['code'], 'invalid_root')
         for name, heading in [('adr', 'Decision'), ('interface-contract', 'Provider'), ('flow-doc', 'Trigger'),
                               ('module-readme', 'Interfaces'), ('project-architecture-overview', 'System Context')]:
             path = docs / (name + '.md')
@@ -35,9 +38,19 @@ class DocsValidationTest(InspectionFixture):
         args = ('docs', 'validate', 'demo')
         self.inspect(*args, status=1)
         docs = self.root / 'obsidian-vault/docs/demo'
-        docs.mkdir(parents=True)
+        docs.parent.mkdir(parents=True, exist_ok=True)
+        docs.symlink_to(self.root)
+        self.assertEqual(self.inspect(*args, status=1)['violations'][0]['code'], 'unsafe_path')
+        docs.unlink()
+        docs.mkdir()
+        self.assertEqual(self.inspect(*args, status=1)['violations'][0]['code'], 'docs_not_found')
         (docs / 'README.md').write_text('# Demo\n\n[[docs/demo/storage]]\n')
         broken = self.inspect(*args, status=1)
         self.assertIn('storage', json.dumps(broken['violations']))
-        (docs / 'storage.md').write_text('# Storage\n\nDemo stores orders in SQLite.\n')
-        self.assertTrue(self.inspect(*args)['judgment_required'])
+        storage = docs / 'storage.md'
+        storage.symlink_to('README.md')
+        redirected = self.inspect(*args, status=1)
+        self.assertTrue(any(item['path'].endswith('/README.md') for item in redirected['violations']))
+        storage.unlink()
+        storage.write_text('# Storage\n\nDemo stores orders in SQLite.\n')
+        self.assertTrue(any('docs/demo/storage.md' in item for item in self.inspect(*args)['judgment_required']))

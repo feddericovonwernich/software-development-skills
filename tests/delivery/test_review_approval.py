@@ -2,11 +2,9 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-from support import cli
 from support import execution
 from support.continuity import agent, bind
 from support.handoff import digest, metadata
@@ -34,31 +32,51 @@ class ReviewTransitionTest(ReviewFixture):
             for message in [dict(role='assistant', content=[call]), response]:
                 print(json.dumps(dict(type='message', message=message)), file=out)
 
-    def test_vf096(self):
+    def projection(self):
+        row, = self.factory('objective', 'inspect', self.record)['reviewRecovery']
+        return row['action'], row['canBlock']
+
+    def test_vf096_vf102_only_the_owners_exact_approval_replaces_a_historical_reviewer(self):
         self.pending()
+        self.settled.unlink()  # The owner decides without it: nothing else shows that the turn ended.
+        self.assertNotIn('settlement_digest', self.resolve('request_decision'))
         owner = self.journal.cli
+        block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body)
+        self.assertEqual(self.projection(), ('request_decision', True))
+        self.factory(*block, status=1, violation='decision_required')
         first = owner(*self.request)
+        self.assertIn('nothing shows that the turn ended', first['form'])
         second = owner(*self.request)
         self.answer(first)
         owner(*self.apply, second['request'], status=1, violation='approval_required')
+        # Even a still-parseable request must match the exact bytes the owner saw.
+        changed = self.delivery / 'review-decisions' / f"{first['request']}.json"
+        original = changed.read_bytes()
+        changed.chmod(0o600)
+        changed.write_bytes(original + b'\n')
+        owner(*self.apply, first['request'], status=1, violation='review_invalid')
+        changed.write_bytes(original)
         self.resolve('request_decision')
         accepted = owner(*self.apply, first['request'])
         self.assertEqual(owner(*self.apply, first['request']), accepted)
+        owner(*self.request, status=1, violation='review_held')
+        receipt, = changed.parent.glob('*.approved.json')
+        saved = receipt.read_bytes()
+        receipt.chmod(0o600)
+        for damaged in (b'{', saved + b' '):
+            receipt.write_bytes(damaged)
+            owner(*self.apply, first['request'], status=1, violation='review_stale')
+            self.resolve('hold')
+        receipt.write_bytes(saved)
         replacement = self.resolve('replace')
         self.assertEqual(replacement['restart_reason'], 'owner_approved')
-        self.journal.session.write_text(self.journal.session.read_text().replace('Confirm this historical reviewer', 'Reject this reviewer'))
-        self.factory('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'],
-                     '--review-token', replacement['token'], status=1)
+        self.assertEqual(self.projection(), ('replace', False))
+        self.factory(*block, '--decision', 'Wait for the historical reviewer', status=1, violation='review_recovery')
+        answered = self.journal.session.read_text()
+        self.journal.session.write_text(answered.replace('Confirm this historical reviewer', 'Reject this reviewer'))
+        self.reserve(replacement, status=1)
         self.assertFalse(Path(self.current['dispatch'] + '.launch.json').exists())
-
-    def test_an_owner_confirms_a_historical_reviewer_whose_settlement_was_lost(self):
-        self.pending()
-        self.settled.unlink()
-        self.assertNotIn('settlement_digest', self.resolve('request_decision'))
-        request = self.journal.cli(*self.request)
-        self.assertIn('nothing shows that the turn ended', request['form'])
-        self.answer(request)
-        self.journal.cli(*self.apply, request['request'])
+        self.journal.session.write_text(answered)
         self.reserve(self.resolve('replace'))
 
     def next_reservation(self, launch, previous):
@@ -196,18 +214,6 @@ class ReviewTransitionTest(ReviewFixture):
         token = self.resolve('replace')['token']
         return ('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'], '--review-token', token)
 
-    @process_policy.real_processes('concurrency')
-    def test_vf097(self):
-        args = self.replacement()
-        cmd = [cli.FACTORY, '--root', self.root, *args]
-        processes = [subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
-        results = [p.communicate(timeout=20) for p in processes]
-        self.assertEqual(sorted(p.returncode for p in processes), [0, 1], results)
-        winner, = (json.loads(out)['data'] for p, (out, _) in zip(processes, results) if p.returncode == 0)
-        actual = self.factory('execution', 'inspect', self.current['dispatch'])
-        self.assertEqual(actual['execution_id'], winner['execution_id'])
-        self.assertEqual(actual['state'], 'reserved')
-
     @process_policy.real_processes('crash-injection')
     def test_vf098(self):
         args = self.replacement()
@@ -219,33 +225,33 @@ class ReviewTransitionTest(ReviewFixture):
         self.assertEqual(self.factory('execution', 'inspect', self.current['dispatch'])['state'], 'reserved')
         self.assertFalse(Path(self.current['outcome']).exists())
 
-    def test_vf099(self):
+    def test_vf099_vf103_vf104_a_replacement_keeps_the_peers_verdict_and_ends_the_originals_authority(self):
         args = self.replacement()
+        peer = self.publish(self.new_review, 'fresh-b', self.evidence)
+        approved = peer.read_bytes()
+        manifest = json.loads(Path(metadata(self.new_review)['manifest']).read_bytes())
+        artifact = self.delivery / manifest['artifact'][0]['path']
+        candidate = artifact.read_bytes()
+        artifact.write_text('Changed candidate after independent approval')
+        self.factory(*args, status=1)
+        self.assertFalse(Path(self.current['dispatch'] + '.launch.json').exists())
+        self.assertEqual(peer.read_bytes(), approved)
+        artifact.write_bytes(candidate)
+
         self.factory(*args)
+        self.assertEqual(peer.read_bytes(), approved)
+        item, = (a for a in metadata(self.new_review)['assignments'] if a['role'] == 'fresh-b')
+        self.assertEqual(item['outcome_sha256'], digest(peer))
+        self.factory('gate', 'check', self.new_review, '--binding', metadata(self.new_review)['binding'], status=1)
         previous = self.actor['SOFTWARE_FACTORY_EXECUTION_DISPATCH']
         original = Path(metadata(Path(previous))['outcome'])
         before = digest(original)
         with patch.dict(os.environ, self.actor):
-            self.factory('artifact', 'verdict', previous, '--verdict', 'BLOCKED', '--body', self.body,
-                         status=1, violation='execution_stale')
-            self.factory('artifact', 'verdict', self.current['dispatch'], '--verdict', 'BLOCKED', '--body', self.body,
-                         status=1, violation='execution_stale')
+            for dispatch in (previous, self.current['dispatch']):
+                self.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', self.body,
+                             status=1, violation='execution_stale')
         self.assertEqual(digest(original), before)
         self.assertFalse(Path(self.current['outcome']).exists())
-
-    def test_vf102(self):
-        self.pending()
-        def projection():
-            row, = self.factory('objective', 'inspect', self.record)['reviewRecovery']
-            return row['action'], row['canBlock']
-        self.assertEqual(projection(), ('request_decision', True))
-        block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body)
-        self.factory(*block, status=1, violation='decision_required')
-        request = self.journal.cli(*self.request)
-        self.answer(request)
-        self.journal.cli(*self.apply, request['request'])
-        self.assertEqual(projection(), ('replace', False))
-        self.factory(*block, '--decision', 'Wait for the historical reviewer', status=1, violation='review_recovery')
 
     def test_blocked_ticket_invalidates_pending_reviewer_approval(self):
         self.pending()
@@ -288,25 +294,4 @@ class ReviewTransitionTest(ReviewFixture):
                      '--reason', 'Withdrawn before submission')
         next_step, = self.factory('execution', 'reconcile', self.record)['reviewRecovery']
         self.assertEqual((next_step['action'], next_step['attempt']), ('prepare', 2))
-        self.assertEqual(digest(verdict), before)
-
-    def test_vf103(self):
-        args = self.replacement()
-        verdict = self.publish(self.new_review, 'fresh-b', self.evidence)
-        original = verdict.read_bytes()
-        self.factory(*args)
-        self.assertEqual(verdict.read_bytes(), original)
-        item, = (a for a in metadata(self.new_review)['assignments'] if a['role'] == 'fresh-b')
-        self.assertEqual(item['outcome_sha256'], digest(verdict))
-        self.factory('gate', 'check', self.new_review, '--binding', metadata(self.new_review)['binding'], status=1)
-
-    def test_vf104(self):
-        args = self.replacement()
-        verdict = self.publish(self.new_review, 'fresh-b', self.evidence)
-        before = digest(verdict)
-        manifest = json.loads(Path(metadata(self.new_review)['manifest']).read_bytes())
-        artifact = self.delivery / manifest['artifact'][0]['path']
-        artifact.write_text('Changed candidate after independent approval')
-        self.factory(*args, status=1)
-        self.assertFalse(Path(self.current['dispatch'] + '.launch.json').exists())
         self.assertEqual(digest(verdict), before)

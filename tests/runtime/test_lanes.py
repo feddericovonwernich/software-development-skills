@@ -34,6 +34,8 @@ class SeatTest(unittest.TestCase):
         self.assertEqual(runtime.seat_lane({'harness': 'claude', 'model': 'claude-sonnet-5-5'}), ('claude', 'claude-sonnet-5-5'))
 
     def test_an_unknown_harness_or_another_harness_s_model_id_is_refused(self):
+        with self.assertRaisesRegex(Failure, 'Unknown agent harness'):
+            runtime.launched({'SOFTWARE_FACTORY_HARNESS': 'other'})
         for seat in ({'harness': 'codex', 'model': OMP}, {'harness': 'claude', 'model': OMP},
                      {'harness': 'omp', 'model': 'claude-sonnet-5-5'}, 'claude-sonnet-5-5',
                      # Aliases are refused: Claude Code reports the exact id, which the startup check pins.
@@ -73,6 +75,10 @@ class LaneTest(unittest.TestCase):
         self.assertEqual(lane(MAP, 'factoryOrchestrator', model='claude-fable-5')['model'], 'claude-fable-5')
 
     def test_a_missing_or_invalid_seat_is_refused(self):
+        for error in (OSError, ValueError):
+            with mock.patch.object(_lanes, 'configured_models', side_effect=error), self.assertRaisesRegex(Failure, 'Cannot read'):
+                _lanes.lane('worker')
+        self.assertIn('JSON object', self.refused([], 'worker'))
         self.assertIn('Missing model for worker', self.refused({k: v for k, v in MAP.items() if k != 'worker'}, 'worker'))
         self.assertIn('Invalid seat worker', self.refused({**MAP, 'worker': {'harness': 'claude', 'model': OMP}}, 'worker'))
 
@@ -126,6 +132,8 @@ class LaneTest(unittest.TestCase):
         with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
             self.assertEqual(_lanes.upgrade_model(OMP), 'openai-codex/gpt-6.2-sol')
             self.assertEqual(_lanes.upgrade_model('claude-sonnet-5-5'), 'claude-opus-5-6')
+            self.assertEqual(_lanes.projected_upgrade('claude-sonnet-5-5'), 'claude-opus-5-6')
+            self.assertIsNone(_lanes.projected_upgrade(None))
             self.assertEqual(_lanes.harnesses(), ['claude', 'omp'])
         # One model id is the upgrade target of the harness that runs it, and of no other.
         single = {**MAP, 'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}

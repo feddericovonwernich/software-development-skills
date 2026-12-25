@@ -58,12 +58,17 @@ class HandoffViewTest(unittest.TestCase):
         view = self.view(disposition='PARTIAL', handoff=dict(category='resource_limit', reason='Out of quota'))
         self.assertTrue(view.startswith('# PARTIAL (status BLOCKED): \x60storage-3\x60, attempt 3\n'))
         self.assertTrue(view.endswith('## Report\n\n## Done\n\nAll of it.\n\n(end of report)\n'))
+        # A verdict is the result; an original from before dispositions leads with its status.
+        self.assertTrue(self.view(verdict='APPROVED', status='COMPLETE').startswith('# APPROVED (status COMPLETE): '))
+        self.assertTrue(self.view().startswith('# BLOCKED: '))
         for shown in ('Check who wrote it.', 'Out of quota', 'w-1', 'Build it', SHA, 'b' * 64, '/run/v.json', '/run/outcome.md'):
             self.assertIn(shown, view)
 
     def test_every_exception_is_shown(self):
         clean = dict(changed_paths={'counts.py': {}}, outside_scope=[], protected_inputs=dict(changed_paths=[], retained_intact=True))
-        self.assertNotIn('**', self.view(progress=clean))
+        self.assertIn('- Changed in its scope:\n  - `counts.py`\n', self.view(progress=clean))
+        for unexceptional in (clean, dict(changed_paths={})):
+            self.assertNotIn('**', self.view(progress=unexceptional))
         view = self.view(progress=dict(clean, error='observation_failed', outside_scope=['cli.py'], evidence=[],
                                        check_receipt=dict(path='r.json', cause='test_failed'),
                                        protected_inputs=dict(changed_paths=['tests/t.py'], retained_intact=False)))

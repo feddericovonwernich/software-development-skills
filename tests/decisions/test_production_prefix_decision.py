@@ -97,6 +97,19 @@ class ProductionPrefixDecisionTest(unittest.TestCase):
         for mode, target in (('light', ('tests', 'ticket')), ('full', ('final', 'ticket'))):
             with self.subTest(mode=mode), self.assertRaises(Failure):
                 production_prefix(dict.fromkeys(WHOLE), mode, target, False, True, _plan)
+        # Unless told otherwise, the route is the whole ticket's, without documentation.
+        self.assertEqual(production_prefix({}, 'full', ('tests', 'ticket')), [ARCHITECTURE])
+
+        def stale(key):
+            raise Failure('stale_binding', 'The plan changed')
+        for code, target, options in (
+                ('invalid_gate', PLAN, {}), ('invalid_gate', ('documentation', 'ticket'), {}),
+                # Nor does it guess the order of slices without their plan.
+                ('invalid_gate', ('tests', 'slice-01'), dict(staged=True)),
+                ('stale_binding', ('tests', 'slice-01'), dict(staged=True, plan=stale, known=True))):
+            with self.subTest(target=target, options=options), self.assertRaises(Failure) as caught:
+                production_prefix({PLAN: 1} if options.get('known') else {}, 'full', target, **options)
+            self.assertEqual(caught.exception.code, code)
 
 
 if __name__ == '__main__':

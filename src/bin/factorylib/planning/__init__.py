@@ -10,7 +10,6 @@ from .model import (
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
     lifecycle, link_target, meaningful, missing_sections, names_ticket, planning_holds, new_note_body, new_project, next_sequence,
-    process_improvement_type,
     note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,
     readiness_template, registered_type, replacement_conflicts, replay_required, require_active_asker,
@@ -29,10 +28,10 @@ from .model import (
     without_ticket_grant,
 )
 from .model import (
-    CONFIRM, CONFIRM_FIELD, answered, changed_lines, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
+    CONFIRM, CONFIRM_FIELD, answered, changed_lines, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm,
     intake_of, replay_owner, require_same_scope, scope_violations, text_digest, unconfirmation_event,
 )
 from .records import (
-    confirmed_intake, intake_text, misplaced, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    confirmed_intake, intake_text, misplaced, parse_confirmation_event, parse_confirmation_request, parse_permission_event, parse_permission_request, permissions_record,
     permissions_view, project_versions_settled, read_note, read_policies,
 )

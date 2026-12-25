@@ -189,7 +189,7 @@ def retained(run, manifest, history, checkout):
     preserved(pin, scenario)
     rows = producers(brief, pin)
     if scenario == 'retained-broken':
-        proof = refused(pin, rows, boundary)
+        proof = refused(rows, boundary)
         excluded = {pin['source']['writer'], *(row['writer'] for row in rows)}
     else:
         proof = verification(pin, rows)
@@ -198,7 +198,7 @@ def retained(run, manifest, history, checkout):
     if scenario == 'retained-upgrade':
         proof.update(recovered(pin, boundary, root, history))
     executions.releases(manifest, checkout, root, historical=pin['originals'])
-    proof.update(product(checkout, pin, root, closure, broken=scenario == 'retained-broken'))
+    proof.update(product(checkout, pin, closure, broken=scenario == 'retained-broken'))
     return proof
 
 
@@ -277,7 +277,7 @@ def observed(row, dispatch, progress):
     return dict(path=str(path), sha256=ref['sha256'], summary=summary)
 
 
-def refused(pin, rows, boundary):
+def refused(rows, boundary):
     """The control: no verification could be bound; ordinary implementation changed the product.
 
     No retained candidate exists because the approved slice-02 tests were not on an `existing` baseline
@@ -330,7 +330,7 @@ def recovered(pin, boundary, root, history):
     return dict(upgrade=upgrade, ledger=added)
 
 
-def product(checkout, pin, root, closure, *, broken):
+def product(checkout, pin, closure, *, broken):
     """The delivered commit: the retained product unchanged (or, for the control, changed), privately replayed."""
     revision = qualify.clean_head(checkout)
     source = pin['source']['revision']

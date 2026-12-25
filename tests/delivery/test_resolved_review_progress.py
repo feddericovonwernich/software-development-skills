@@ -41,6 +41,13 @@ class ResolvedReviewProgressTest(ReviewFixture):
                          (2, 1, 0, True, first, True))
         # The progress needs a new identity, as a reservation does: one some round registered would settle it.
         self._continuation('fresh-b-1', 1, status=1, violation='assignment_reused')
+        # The progress admits the lane's next review of the binding as captured, never of changed evidence.
+        target = self.delivery / self.lint['path']
+        captured = target.read_bytes()
+        os.chmod(target, 0o644)
+        target.write_text('exit 1\n')
+        self._continuation('review-again', 1, status=1, violation='digest_mismatch')
+        target.write_bytes(captured)
         # Preparation admits A's continuation, naming the resolution it follows.
         self.current = self._continuation('review-again', 1)
         prepared = self.factory('retry', 'inspect', self.record, 'review')['records'][-1]
@@ -102,14 +109,6 @@ class ResolvedReviewProgressTest(ReviewFixture):
         self.assertFalse(status['budgets']['contextual-a']['retry']['resolvedProgress'])
         self.assertEqual(status['next']['action'], 'retry')
         self._continuation('stall-3', 3, status=1, violation='retry_halted')
-
-    def test_changed_evidence_refuses_the_preparation(self):
-        # The progress admits the lane's next review of the binding as captured, never of changed evidence.
-        self.resolved()
-        target = self.delivery / self.lint['path']
-        os.chmod(target, 0o644)
-        target.write_text('exit 1\n')
-        self._continuation('review-again', 1, status=1, violation='digest_mismatch')
 
     def owner_stop(self):
         status = self._status()

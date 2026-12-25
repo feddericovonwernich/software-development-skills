@@ -61,7 +61,7 @@ class FactorySubmissionTest(HandoffFixture):
         self.assertEqual((result['status'], result['disposition'], metadata(self.outcome)['evidence']),
                          ('BLOCKED', 'NO_PROGRESS', []))
 
-    def test_scoped_evidence_alone_is_not_implementation(self):
+    def test_scoped_evidence_alone_is_not_implementation_by_any_publication(self):
         dispatch = self.prepare('author', None, '--write-scope', 'src')
         (self.root / 'src').mkdir()
         log = self.root / 'src/check.log'
@@ -69,12 +69,6 @@ class FactorySubmissionTest(HandoffFixture):
         refused = self.factory('assignment', 'complete', dispatch, '--body', self.body, '--evidence', log,
                                status=1, violation='continuation_required')
         self.assertEqual(refused, {'action': 'continue_current_assignment', 'remaining': []})
-        self.assertFalse(self.outcome.exists())
-
-    def test_untrusted_completion_cannot_use_alternate_publication(self):
-        dispatch = self.prepare('author', None, '--write-scope', 'src')
-        (self.root / 'src').mkdir()
-        log = self.root / 'src/report.log'
         log.write_text('Command completed without producing the required behavior\n')
         proof = self.factory('assignment', 'capture', dispatch, '--evidence', log)
         fields = self.root / 'src/fields.json'
@@ -149,7 +143,10 @@ class FactorySubmissionTest(HandoffFixture):
             self.factory(*args, '--evidence-ref', ref, status=1, violation='invalid_evidence')
         self.factory(*args, '--evidence', link, status=1, violation='unsafe_path')
         captured = self.factory('assignment', 'capture', dispatch, '--evidence', self.body)
-        (self.delivery / captured['path']).write_text('changed')
+        retained = self.delivery / captured['path']
+        retained.unlink()
+        self.factory(*args, '--evidence-ref', captured['path'], status=1, violation='invalid_evidence')
+        retained.write_text('changed')
         self.factory(*args, '--evidence-ref', captured['path'], status=1, violation='digest_mismatch')
         self.factory(*args, '--evidence', self.body, status=1, violation='digest_mismatch')
         self.body.write_text('  \n')

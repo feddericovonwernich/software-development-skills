@@ -16,8 +16,9 @@ class PublicationTest(ModelTest):
         self.assertEqual(model.select_assignment(ledger, role='author', attempt=2)['assignment'], 'a2')
         with self.refused('assignment_missing'):
             model.select_assignment(ledger, role='author')
-        with self.refused('invalid_assignment'):
-            model.select_assignment([{'assignment': 'a1', 'role': 'planner', 'attempt': 1, 'writer': 'w'}])
+        for changed in ({'role': 'planner'}, {'attempt': None}, {'writer': None}):
+            with self.subTest(changed=changed), self.refused('invalid_assignment'):
+                model.select_assignment([{**ledger[0], **changed}])
 
     def test_dispatch_identity_matches_the_ledger_and_round(self):
         item = {'assignment': 'a1', 'role': 'author', 'attempt': 1, 'writer': 'w1', 'prerequisite': 'p'}
@@ -33,6 +34,8 @@ class PublicationTest(ModelTest):
                                  ({'mode': 'light'}, 'round record')):
             with self.subTest(changed=changed), self.refused('dispatch_identity', message):
                 model.dispatch_identity({**dispatch, **changed}, item, pinned, round_fields)
+        with self.refused('dispatch_identity', 'prerequisite'):
+            model.dispatch_identity({**dispatch, 'prerequisite': None}, {**item, 'prerequisite': None}, pinned, round_fields)
 
     def test_merge_identity(self):
         identity = {'writer': 'w1', 'run': 'u'}
@@ -131,6 +134,9 @@ class PublicationTest(ModelTest):
                          'Supporting evidence (no designated proof role)')
         self.assertEqual(model.source_purpose('current_artifact', 'src/a', roles, True, 'final', {'revision': 'r'}),
                          'Candidate r: snapshot file')
+        self.assertEqual(model.source_purpose('current_artifact', 'src/a', roles, True, 'final', {'revision': 'r'},
+                                              {'src/a': 'Designated artifact'}), 'Designated artifact; Candidate r: snapshot file')
+        self.assertIsNone(model.source_purpose('current_artifact', 'src/a', roles, False, 'final', {'revision': 'r'}))
         self.assertIsNone(model.source_purpose('current_artifact', 'src/a', roles, True, 'tests', {}))
         self.assertIsNone(model.source_purpose('dispatch', None, roles, False, 'code', {}))
 

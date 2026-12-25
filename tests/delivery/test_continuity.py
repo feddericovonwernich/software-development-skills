@@ -1,14 +1,22 @@
 import json
 import os
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from support import journal as journal_fixture
+from support.cli import FACTORY
 from support.continuity import StructuredHerdr, agent, bind
+from support.execution import authority
 from support.handoff import HandoffFixture, digest, metadata
 from support.retry import capability
 from support.run_layout import RUN
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import continuity
+from factorylib.cli.run import resume_check
 
 
 class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
@@ -41,6 +49,7 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
             self.assertEqual(worker['state'], 'interrupted' if status == 'done' else status)
             self.assertEqual(worker['publication'], 'missing')
         self.assertEqual(worker['action'], 'reconcile_publication')
+        self.assertEqual(delivery['next']['action'], worker['action'])
         self.assertEqual(delivery['recovery_command'], ['objective', 'inspect', str(self.record)])
         self.factory(*reserve, status=1)
 
@@ -90,7 +99,11 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         self.assertEqual(first['continuation'], dict(dispatch=dispatch, outcome=outcome, dispatch_sha256=prepared['sha256'],
                                                     claim_sha256=digest(claim), host_sha256=digest(host)))
         marker = json.dumps(first['continuation'])
-        Path(dispatch + '.continuity.continue.json').write_text(marker)
+        continued = Path(dispatch + '.continuity.continue.json')
+        for invalid in ('{', '{}'):
+            continued.write_text(invalid)
+            self.factory(*inspect, status=1, violation='continuity_held')
+        continued.write_text(marker)
         delivery = ('continuity', 'delivery', self.record)
         self.assertEqual(self.factory(*delivery)['workers'][0]['action'], 'reconcile_continuation')
         self.assertEqual(self.factory(*inspect)['action'], 'reconcile_continuation')
@@ -138,12 +151,18 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         observed = self.factory(*read)['workers'][0]
         self.assertEqual(observed['wake']['outcome_sha256'], digest(outcome))
         self.assertEqual(observed['wake']['receipt_sha256'], digest(receipt))
+        Path(dispatch + '.continuity.wake.json').write_text(json.dumps(observed['wake']))
+        self.assertNotIn('wake', self.factory(*read)['workers'][0])
         original = receipt.read_bytes()
         receipt.unlink()
         self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'invalid')
         receipt.write_bytes(original)
         self.factory('handoff', 'accept', self.round, 'author-1', '1', '--digest', digest(outcome), '--writer', writer)
         self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'accepted')
+        outcome.unlink()
+        problems = resume_check(SimpleNamespace(record=self.record, root=self.root))['violations']
+        missing, = [item for item in problems if item['code'] == 'accepted_outcome_missing']
+        self.assertIn('author-1', missing['message'])
 
 
 class ReviewerContinuityTest(TestCase):
@@ -324,19 +343,30 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             worker = self.cli('dispatch', 'prepare', ledger, 'author', '--assignment', 'count',
                               '--attempt', '1', '--body', self.body)
             dispatch = worker['dispatch']
-            self.cli('dispatch', 'reserve', dispatch, '--digest', worker['sha256'])
+            with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
+                launch = self.cli('dispatch', 'reserve', dispatch, '--digest', worker['sha256'])
+                with patch.dict(os.environ, authority(launch)):
+                    self.cli('execution', 'activate', dispatch)
             bind(dispatch, 'w2:p2', 'worker-session')
             live = agent('w2:p2', 'worker-session', 'counter', 'idle', self.worktree)
             owner = agent('w2:p1', 'ticket-session', self.orchestrator, 'idle', self.worktree)
-            self.observe(live)
-            self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
-            self.observe(live, owner)
-            ready = self.cli('continuity', 'worker', dispatch)
+            with patch.dict(os.environ, authority(launch)):
+                self.observe(live)
+                self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
+                self.observe(live, owner)
+                with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_GENERATION=str(launch['generation'] + 1)):
+                    # Fence a stale caller before even looking up its chosen dispatch.
+                    self.cli('continuity', 'worker', dispatch + '.missing', status=1, violation='execution_stale')
+                ready = self.cli('continuity', 'worker', dispatch)
             self.assertEqual(ready['action'], 'continue_current_assignment')
+            self.observe(owner)
+            absent, = self.cli('continuity', 'delivery', pin['record'])['workers']
+            self.assertEqual(absent['wake'], dict(ready['continuation'], missing=True))
+            self.observe(live, owner)
         identity = (self.factory, RUN, self.ticket)
         self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
                  '--writer', self.orchestrator, '--body', self.body)
-        with patch.object(self, 'root', self.worktree):
+        with patch.object(self, 'root', self.worktree), patch.dict(os.environ, authority(launch)):
             self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
         self.cli('question', 'answer', *identity, '1', '--assignment', pin['assignment'],
                  '--writer', pin['writer'], '--body', self.body)
@@ -361,6 +391,13 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         self.cli(*reserve)
         claim, host = bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'unknown')
+        result = record.parent / 'outcome-01.md'
+        result.touch()
+        self.assertIn('without the pinned delivery', self.cli(*command)['tickets'][0]['reason'])
+        result.unlink()
+        uninitialized = dict(record=str(record), ticket_run=str(self.worktree / 'ticket-run.md'))
+        for status, pending, expected in [('idle', [], 'uninitialized'), ('blocked', [], 'blocked'), ('idle', [1], 'blocked')]:
+            self.assertEqual(continuity._delivery(uninitialized, None, status, pending)['state'], expected)
         with patch.object(self, 'root', self.worktree):
             opened = self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
         self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
@@ -427,6 +464,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             self.assertEqual(accepted['outcome_sha256'], digest(outcome))
             checked = self.cli('run', 'resume-check', record)
             self.assertEqual(checked['ownership'], resumed['ownership'])
+            self.assertEqual(checked['renewals'], [])
             self.assertEqual(checked['rounds'][0]['assignments'][0]['launchState'], 'accepted')
             self.assertEqual(list(delivery.rglob('*.launch.json')), [worker_claim])
             self.assertEqual(list(record.parent.glob('*.launch.json')), [claim])
@@ -456,5 +494,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         self.save(self.inspection, *self.inspect)
         self.cli(*self.accept)
         self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'blocked')
+        result.unlink()
+        self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'unknown')
         self.assertEqual(claim.read_bytes(), originals[claim])
         self.assertEqual(record.read_bytes(), originals[record])

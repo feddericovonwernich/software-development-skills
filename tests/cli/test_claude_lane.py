@@ -98,6 +98,9 @@ class ClaudeLaneTest(unittest.TestCase):
         self.assertEqual(list(shared.iterdir()), [])
         self.assertEqual(refused(self.lane, '--session-id', 'not-a-session'), 'runtime_identity')
         self.assertEqual(refused('relative/lane', '--session-id', SESSION), 'runtime_identity')
+        relative = factory('runtime', 'claude-lane', self.lane, '--session-id', SESSION, '--bun', 'bin/bun')
+        self.assertEqual(relative['violations'][0]['code'], 'runtime_identity')
+        self.assertFalse(self.lane.exists())
         self.assertEqual(refused(self.root / ('x' * 80), '--session-id', SESSION), 'runtime_identity')
         self.assertFalse((self.root / ('x' * 80)).exists())
 
@@ -112,7 +115,20 @@ class ClaudeLaneTest(unittest.TestCase):
         self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')
         config.write_text('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/api/public/otel/v1/traces\n'
                           'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4\n')
+        config.chmod(0o644)
+        self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')
         config.chmod(0o600)
+        good = config.read_text()
+        for old, new in (('localhost', 'other.invalid'), ('Basic%20', 'Bearer%20'), ('c2VjcmV0', '***')):
+            config.write_text(good.replace(old, new))
+            self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')
+            self.assertFalse(self.lane.exists())
+        config.write_text(good)
+        private = config.rename(config.with_suffix('.private'))
+        config.symlink_to(private)
+        self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')
+        self.assertFalse(self.lane.exists())
+        private.replace(config)
         data = traced()['data']
         server = json.loads(Path(data['mcp_config']).read_text())['mcpServers']['factory']
         # Claude Code gives its MCP servers no OTEL_* variable: the export reaches the lane host under the factory's names.

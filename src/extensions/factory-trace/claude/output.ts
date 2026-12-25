@@ -2,10 +2,6 @@
 // answers with these, and the hook client prints them, or the refusal of its event when the host is gone.
 export type Output = Record<string, unknown>;
 
-// The Claude Code events a lane subscribes to.
-export const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd'] as const;
-export type ClaudeEvent = typeof events[number];
-
 export const denyTool = (reason: string): Output =>
   ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
 // Blocks a prompt (UserPromptSubmit), adds the reason to a tool result (PostToolUse) or continues the turn (Stop).

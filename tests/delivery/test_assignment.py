@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from support import closure
+from support.continuity import StructuredHerdr, agent, bind
 from support.handoff import digest, metadata
 
 
@@ -44,6 +45,9 @@ class TicketSubmissionTest(unittest.TestCase):
         self.outcome.symlink_to(self.body)
         self.submit('invalid_layout')
         self.outcome.unlink()
+        self.outcome.mkdir()
+        self.submit('original_mismatch')
+        self.outcome.rmdir()
         result = self.submit()
         original = self.outcome.read_bytes()
         inode = self.outcome.stat().st_ino
@@ -67,18 +71,31 @@ class TicketSubmissionTest(unittest.TestCase):
                                 '--outcome-sha256', result['outcome_sha256'])
         self.assertEqual((matched['status'], matched['outcome_status']), ('matched_outcome', 'COMPLETE'))
 
-    def test_done_does_not_authorize_a_later_report(self):
-        self.complete()
-        f = self.fixture
-        report = metadata(self.report)
-        (f.root / 'closure.json').unlink()
-        fields = f.root / 'report.json'
-        fields.write_text(json.dumps({**report, 'closure_sha256': '0' * 64}))
-        f.factory('artifact', 'publish', f.record, 'final-verification-report-02.md',
-                  '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
-        self.assertEqual(self.submit()['report_sha256'], digest(self.report))
+        # A coordinator sees a wake only once the ticket owner has stopped working.
+        StructuredHerdr.install_snapshot(self)
+        bind(self.dispatch, 'w1:p2', 'owner')
+        index = Path(metadata(self.dispatch)['factory_run'])
+        worktree = f.root
+        with patch.object(f, 'root', self.planning), patch.dict(
+                os.environ, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator', SOFTWARE_FACTORY_RUN_ID='run-2',
+                HERDR_PANE_ID='w1:p1', HERDR_WORKSPACE_ID='w1'):
+            pin = f.factory('assignment', 'inspect-ticket', index, 'run-2', 'DEM-T-001', '--attempt', '1')
+            pin['dispatch_sha256'] = pin.pop('sha256')
+            journal = dict(journal='factory-v1', run='run-2', factory_run=str(index), attempts=[pin])
+            index.write_text('---\n' + json.dumps(journal) + '\n---\nSummary counts\n')
+            f.factory('schedule', 'acquire')
+            for state in ('working', 'done'):
+                StructuredHerdr.observe(self, agent('w1:p2', 'owner', 'original', state, worktree))
+                ticket, = f.factory('continuity', 'factory', 'run-2')['tickets']
+                self.assertEqual(ticket['state'], 'handoff_ready')
+                self.assertEqual('wake' in ticket, state == 'done')
+            self.assertEqual(ticket['wake']['receipt_sha256'], digest(self.report))
+            self.assertEqual(ticket['wake']['outcome_sha256'], digest(self.outcome))
+            claim = Path(str(self.dispatch) + '.launch.json')
+            claim.write_text(json.dumps(dict(json.loads(claim.read_bytes()), attempt=2)))
+            f.factory('journal', 'inspect', 'DEM-T-001', '--attempt', '1', status=1, violation='launch_claim_unknown')
 
-    def test_report_cannot_preempt_ticket_identity(self):
+    def test_no_other_report_preempts_the_ticket_identity_or_follows_its_done(self):
         f = self.fixture
         fields = f.root / 'report.json'
         fields.write_text(json.dumps(dict(writer='original', status='COMPLETE', attempt=99,
@@ -87,9 +104,16 @@ class TicketSubmissionTest(unittest.TestCase):
                   '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
         self.assertFalse(self.report.exists())
         publish = f.report
-        f.report = lambda **fields: publish(attempt=1, **fields)
+        f.report = lambda **fields: publish(attempt=1, evidence=[f.final[1]], **fields)
         self.complete()
-        self.assertEqual(self.submit()['attempt'], 1)
+        # Nor does Done authorize a later one.
+        (f.root / 'closure.json').unlink()
+        fields.write_text(json.dumps({**metadata(self.report), 'closure_sha256': '0' * 64}))
+        f.factory('artifact', 'publish', f.record, 'final-verification-report-02.md',
+                  '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
+        submitted = self.submit()
+        self.assertEqual((submitted['attempt'], submitted['report_sha256']), (1, digest(self.report)))
+        self.assertEqual(metadata(self.outcome)['evidence'], [f.final[1]])
 
     def test_rejects_wrong_actor_unsafe_body_and_ambiguous_assignment(self):
         self.submit('invalid_report')

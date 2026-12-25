@@ -1,50 +1,49 @@
 """Test correction and protection: approved tests stay protected until a correction replaces them."""
 import json
 from pathlib import Path
+import sys
 
 import yaml
 
-from support.closure import ClosureFixture
+from support.closure import ClosureFixture, FACTORY
 from support.handoff import digest, metadata
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli.closure import inspect_manifest
+from factorylib.core import Failure
 
 
 class ClosureCorrectionTest(ClosureFixture):
-    def test_first_review_requires_a_correction_target(self):
-        for gate, scope, mode in [('final', 'ticket', 'light'), ('architecture', 'ticket', 'full'),
-                                  ('tests', 'ticket', 'full'), ('tests', 'plan', 'full'),
-                                  ('tests', 'slice-01', 'full')]:
-            with self.subTest(gate=gate, scope=scope):
-                if scope == 'plan':
-                    self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Isolate', '--staged')
-                valid = self.review(gate, scope, mode=mode)
-                inputs = json.loads(Path(valid['manifest']).read_text())
-                del inputs['technical_artifact']
-                brief = self.delivery / 'ticket-run.md'
-                before = brief.read_bytes()
-                self.bound_review(gate, scope, 5, mode, inputs, self.originals[gate, scope], violation='invalid_gate')
-                self.assertEqual(brief.read_bytes(), before)
-                self.gate(self.review(gate, scope, mode=mode, number=4))
+    def undesignated(self, gate, scope, number, mode='full'):
+        """A review names the artifact that a later correction must change, or it is not registered."""
+        brief = self.delivery / 'ticket-run.md'
+        before = brief.read_bytes()
+        inputs = json.loads((self.delivery / f'{gate}-{scope}-{number - 1}.json').read_text())
+        del inputs['technical_artifact']
+        self.bound_review(gate, scope, number, mode, inputs, self.originals[gate, scope], violation='invalid_gate')
+        self.assertEqual(brief.read_bytes(), before)
 
-    def test_appending_logs_or_requirements_is_not_a_technical_correction(self):
+    def test_full_and_staged_test_replacements_require_correction(self):
         self.review('architecture')
+        self.undesignated('architecture', 'ticket', 5)
         self.review('tests')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad test', '--test-correction')
-        rerun = self.retain('again.log', 'Re-executed baseline; expected failure')
-        inputs = {**self.final[0], 'artifact': [*self.final[0]['artifact'], rerun], 'evidence': [rerun]}
-        self.review('tests', number=3, role='fixer', inputs=(inputs, rerun), violation='review_preflight')
-        self.code_dispatch(1, status=1)
-        for item in (rerun, self.requirements):
-            manifest = self.delivery / 'invalid.json'
-            manifest.write_text(json.dumps({**inputs, 'artifact': [item], 'technical_artifact': item['path']}))
-            self.factory('binding', 'inspect', self.record, manifest, status=1, violation='invalid_manifest')
+        self.undesignated('tests', 'ticket', 5)
+        self.review('tests', number=3, role='fixer', inputs=self.corrected('undeclared'), violation='invalid_gate')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Isolate work')
+        self.review('tests', 'plan')
+        self.undesignated('tests', 'plan', 5)
+        scope = 'slice-01'
+        self.review('tests', scope, inputs=self.bind('initial', self.base, 'Expected failure'), verdict='REQUEST_CHANGES')
+        fixed = self.review('tests', scope, number=3, role='fixer', inputs=self.corrected('first', self.base))
+        self.gate(fixed)
+        self.undesignated('tests', scope, 7)
+        self.review('tests', scope, number=4, role='fixer', inputs=self.corrected('second', self.base),
+                    violation='invalid_gate')
 
     def test_light_approved_tests_cannot_be_replaced_by_ordinary_fixer(self):
         self.light_test_change('APPROVED')
 
-    def test_light_rejected_tests_need_independent_fix_and_baseline_before_done(self):
-        self.light_test_change('REQUEST_CHANGES')
-
-    def test_legacy_undesignated_rejection_cannot_hide_test_replacement(self):
+    def test_legacy_undesignated_rejected_tests_need_an_independent_fix_and_baseline_before_done(self):
         self.light_test_change('REQUEST_CHANGES', legacy=True)
 
     def test_corrected_rejected_light_tests_keep_baseline_but_need_current_green(self):
@@ -52,19 +51,6 @@ class ClosureCorrectionTest(ClosureFixture):
 
     def test_approved_light_tests_remain_protected_after_implementation_rejection(self):
         self.correct_then_implement(True)
-
-    def test_full_and_staged_test_replacements_require_correction(self):
-        self.review('architecture')
-        self.review('tests')
-        self.review('tests', number=3, role='fixer', inputs=self.corrected('undeclared'), violation='invalid_gate')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Isolate work')
-        self.review('tests', 'plan')
-        scope = 'slice-01'
-        self.review('tests', scope, inputs=self.bind('initial', self.base, 'Expected failure'), verdict='REQUEST_CHANGES')
-        fixed = self.review('tests', scope, number=3, role='fixer', inputs=self.corrected('first', self.base))
-        self.gate(fixed)
-        self.review('tests', scope, number=4, role='fixer', inputs=self.corrected('second', self.base),
-                    violation='invalid_gate')
 
     def test_reports_straddling_correction_at_same_round_boundary(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')
@@ -115,83 +101,54 @@ class ClosureCorrectionTest(ClosureFixture):
                    superseded_rounds=[dict(path=tests['path'], binding=tests['binding'])])
         self.done(ticket, 0)
 
-    def test_full_correction_rejects_evidence_from_intervening_attempt(self):
-        self.review('architecture')
-        self.review('tests')
-        orphan = self.retain('prior-attempt.log', 'Pre-correction observation omitted from the review')
-        producer = Path(self.factory('round', 'create', self.record, 'tests', '5', '--decision', 'Recheck',
-                                     '--binding', 'a' * 64)['round'])
-        originals = self.originals['tests', 'ticket']
-        originals.append(self.publish(producer, 'author', orphan))
-        originals.append(self.publish(producer, 'author', self.final[1], attempt=2))
-        inputs = {**self.final[0], 'proof': self.baseline_proof(self.final[1])}
-        rejected = self.bound_review('tests', 'ticket', 6, 'full', inputs, originals)
-        self.approve_round(rejected, self.final[1], verdict='REQUEST_CHANGES')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
-        fixed, log = self.corrected('after-rejection')
-        stale = self.retain('reused.log', (self.delivery / orphan['path']).read_text())
-        self.review('tests', number=4, role='fixer', inputs=({**fixed, 'evidence': [stale]}, stale),
-                    violation='review_preflight')
-        self.code_dispatch(1, status=1)
-        self.gate(self.review('tests', number=5, role='fixer', inputs=(fixed, log)))
-
-    def test_light_repackaging_with_fresh_log_cannot_close(self):
-        old = self.review('final', mode='light')
-        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Bad test', '--test-correction')
-        rerun = self.retain('again.log', 'Baseline and GREEN repeated')
-        inputs = {**self.final[0], 'artifact': [*self.final[0]['artifact'], self.requirements], 'evidence': [rerun]}
-        self.review('final', mode='light', number=3, role='fixer', inputs=(inputs, rerun), violation='review_preflight')
-
-    def test_unchanged_correction_blocks_gate_production_and_staged_switch(self):
-        self.review('architecture')
-        old = self.review('tests')
+    def test_only_changed_tests_with_a_new_baseline_are_a_correction(self):
+        architecture, old = self.review('architecture'), self.review('tests')
         route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion')
         self.factory(*route, '--test-correction')
-        self.bound_review('tests', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
-                          self.originals['tests', 'ticket'], violation='review_preflight')
-        self.code_dispatch(1, status=1)
-
-        # Reconstruct a dispatch prepared by the previous CLI on the identical replacement.
-        brief = self.delivery / 'ticket-run.md'
-        fields = metadata(brief)
-        renewals = fields.pop('renewals')
-        fields['renewals'] = []
-        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
-        d = self.code_dispatch(2)
-        fields = metadata(brief)
-        fields['renewals'] = renewals
-        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
-        before = brief.read_bytes()
-        self.factory('dispatch', 'inspect', d['dispatch'], status=1, violation='invalid_gate')
-        self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1, violation='invalid_gate')
-        self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
-        self.factory(*route, '--staged', status=1, violation='invalid_gate')
-        self.assertEqual(brief.read_bytes(), before)
-        self.gate(self.review('tests', number=4, role='fixer', inputs=self.corrected('matrix')))
-
-    def test_repackaging_is_not_a_test_correction_or_a_new_baseline(self):
-        architecture, old = self.review('architecture'), self.review('tests')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
         copy = self.retain('copy.txt', (self.delivery / self.requirements['path']).read_text())
-        inputs = json.loads(Path(old['manifest']).read_text())
-        inputs['requirements'] = [copy]
-        self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'],
-                          violation='review_preflight')
+        same = json.loads(Path(old['manifest']).read_text())
+        for inputs in (same, {**same, 'requirements': [copy]}):
+            self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'],
+                              violation='review_preflight')
         self.code_dispatch(1, status=1)
+        self.refuse_former_dispatch(2)
+        brief = (self.delivery / 'ticket-run.md').read_bytes()
+        self.factory(*route, '--staged', status=1, violation='invalid_gate')
+        self.assertEqual((self.delivery / 'ticket-run.md').read_bytes(), brief)
+
+        rerun = self.retain('again.log', 'Re-executed baseline; expected failure')
+        appended = {**self.final[0], 'artifact': [*self.final[0]['artifact'], rerun], 'evidence': [rerun]}
+        for item in (rerun, self.requirements):
+            manifest = self.delivery / 'invalid.json'
+            manifest.write_text(json.dumps({**appended, 'artifact': [item], 'technical_artifact': item['path']}))
+            self.factory('binding', 'inspect', self.record, manifest, status=1, violation='invalid_manifest')
         stale = self.bind('renamed', self.head, (self.delivery / self.final[1]['path']).read_text())
         stale[0]['artifact'] = [self.artifacts[self.first]]
-        self.review('tests', number=4, role='fixer', inputs=stale, violation='review_preflight')
         unchanged = self.bind('rerun', self.head, 'Fresh log but no changed test')
-        self.review('tests', number=5, role='fixer', inputs=unchanged, violation='review_preflight')
         wrong_base = self.corrected('wrong-base')
         wrong_base[0]['baseline_revision'] = self.first
-        self.review('tests', number=6, role='fixer', inputs=wrong_base, violation='review_preflight')
+        for number, inputs in enumerate(((appended, rerun), stale, unchanged, wrong_base), 3):
+            self.review('tests', number=number, role='fixer', inputs=inputs, violation='review_preflight')
         tests = self.review('tests', number=7, role='fixer', inputs=self.corrected('corrected'))
         self.rerun('after-matrix')
         code = self.review('code', reserve=True)
         flags = dict(test_correction=True, superseded_rounds=[{'path': old['path'], 'binding': old['binding']}])
         self.check('full', [architecture, tests, code], baseline='existing', status=1, **flags)
         self.check('full', [architecture, tests, code], **flags)
+
+    def refuse_former_dispatch(self, number):
+        """A code dispatch the previous CLI prepared before the correction was declared cannot be launched after it."""
+        brief = self.delivery / 'ticket-run.md'
+        declared = brief.read_bytes()
+        brief.write_text('---\n' + yaml.safe_dump({**metadata(brief), 'renewals': []}) + '---\n')
+        former = self.code_dispatch(number)
+        brief.write_text('---\n' + yaml.safe_dump({**metadata(brief), 'renewals': yaml.safe_load(
+            declared.decode().split('---\n', 2)[1])['renewals']}) + '---\n')
+        self.factory('dispatch', 'inspect', former['dispatch'], status=1, violation='invalid_gate')
+        self.factory('dispatch', 'reserve', former['dispatch'], '--digest', former['sha256'], status=1,
+                     violation='invalid_gate')
+        self.assertFalse(Path(former['dispatch'] + '.launch.json').exists())
+        self.factory('dispatch', 'settle', former['dispatch'], '--authorized', '--never-launched', '--reason', 'Superseded')
 
     def test_implementer_cannot_fix_tests_after_approval(self):
         architecture, tests = self.review('architecture'), self.review('tests')
@@ -259,19 +216,17 @@ class ClosureCorrectionTest(ClosureFixture):
                           violation='review_independence')
         self.gate(fixed, 1)
 
-    def test_unchanged_architecture_drift_cannot_advance(self):
-        old = self.review('architecture')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Drift', '--architecture-drift')
-        self.bound_review('architecture', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
-                          self.originals['architecture', 'ticket'], violation='review_preflight')
-
     def test_corrected_light_escalation_and_malformed_history(self):
         light = self.review('final', mode='light')
+        self.undesignated('final', 'ticket', 5, 'light')
         self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Bad assertion', '--test-correction')
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'More risk', status=1)
         flags = dict(test_correction=True, superseded_rounds=[{'path': light['path'], 'binding': light['binding']}])
         self.bound_review('final', 'ticket', 5, 'light', self.final[0], self.originals['final', 'ticket'],
                           violation='review_preflight')
+        rerun = self.retain('again.log', 'Baseline and GREEN repeated')
+        repackaged = {**self.final[0], 'artifact': [*self.final[0]['artifact'], self.requirements], 'evidence': [rerun]}
+        self.review('final', mode='light', number=3, role='fixer', inputs=(repackaged, rerun), violation='review_preflight')
         fresh = self.corrected('light')
         fresh[0]['evidence'].append(self.final[1])
         fixed = self.review('final', mode='light', number=4, role='fixer', inputs=fresh)
@@ -280,8 +235,24 @@ class ClosureCorrectionTest(ClosureFixture):
         rounds = [self.review(g) for g in ('architecture', 'tests', 'code')]
         self.gate(rounds[-1])
         self.check('full', rounds, **flags)
-        self.check('full', rounds, test_correction=True, status=1)
         brief = self.delivery / 'ticket-run.md'
+        raw = brief.read_bytes()
+        # Both references carry real verdicts, but neither is the corrected light approval.
+        fields = metadata(brief)
+        route = fields['routes'][-1]
+        route['replacements'][light['path']] = metadata(brief)['renewals'][-1]['decisions'][0]
+        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        with self.assertRaisesRegex(Failure, 'before escalation'):
+            inspect_manifest(self.root / 'closure.json', self.root)
+        architecture = rounds[0]['path']
+        route['after_rounds'] = len(fields['rounds'])
+        approved = metadata(Path(rounds[1]['path']))['prerequisites'][architecture]
+        route['replacements'][light['path']] = dict(path=architecture, **approved)
+        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        with self.assertRaisesRegex(Failure, 'Historical replacement'):
+            inspect_manifest(self.root / 'closure.json', self.root)
+        brief.write_bytes(raw)
+        self.check('full', rounds, test_correction=True, status=1)
         raw = brief.read_bytes()
         for section, key, value in [('routes', 'staged', None), ('routes', 'checklist', 0),
                                     ('routes', 'replacements', []), ('renewals', 'after_rounds', True),
@@ -310,6 +281,8 @@ class ClosureCorrectionTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Invalid baseline and contract',
                      '--architecture-drift', '--test-correction')
         self.gate(old_architecture, 1)
+        self.bound_review('architecture', 'ticket', 3, 'full', json.loads(Path(old_architecture['manifest']).read_text()),
+                          self.originals['architecture', 'ticket'], violation='review_preflight')
         architecture = self.review('architecture', role='fixer', inputs=self.corrected('design'))
         tests = self.review('tests', role='fixer', inputs=self.corrected('matrix'))
         self.rerun('after-drift')
@@ -318,6 +291,11 @@ class ClosureCorrectionTest(ClosureFixture):
         self.check('full', [architecture, code], test_correction=True, status=1)
         self.check('full', [architecture, tests, code],
                    architecture_drift=True, test_correction=True, status=1)
+        # A producer round was never approved: it is not one a correction supersedes.
+        producers = [{'path': str(self.originals[g, 'ticket'][0].parents[2] / 'round.md'), 'binding': 'a' * 64}
+                     for g in ('architecture', 'tests', 'code')]
+        self.check('full', [architecture, tests, code], architecture_drift=True, test_correction=True,
+                   superseded_rounds=producers, status=1)
         superseded = [{'path': item['path'], 'binding': item['binding']}
                       for item in (old_architecture, old_tests, old_code)]
         result = self.check('full', [architecture, tests, code], architecture_drift=True,

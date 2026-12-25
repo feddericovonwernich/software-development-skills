@@ -3,12 +3,11 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    BLOCK_DISPOSITIONS, CHECKER, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, EXECUTION_TERMINAL, FACTORY_ORCHESTRATOR,
-    FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, LAST_LOOK, OUTCOME_DISPOSITIONS,
+    BLOCK_DISPOSITIONS, CHECKER, COMPLETE_DISPOSITION, COMPONENTS, EXECUTION_TERMINAL, FACTORY_ORCHESTRATOR,
+    HANDOFF_DISPOSITION, HANDOFFS, LANES, LAST_LOOK, OUTCOME_DISPOSITIONS,
     OUTCOME_IDENTITY, PLANNER, PLANNER_LANE, PRODUCER_LANES, RETIRABLE_VIOLATIONS, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS,
     REVIEWER, REVIEWER_SEATS, SAFE_STOPS, SHA256, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, lane_seat, model_seat, process_seat,
-    completion_requirement, disposition_of, implementation, incomplete, needs_change, partial_needs_check, progress_decision, stale_proof,
-    substantiated,
+    completion_requirement, disposition_of, implementation, incomplete, partial_needs_check, progress_decision,
     validate_progress,
     # Progress
     approved_input_refs, approved_verdict, approved_verdicts, path_unchanged, publication_inputs,
@@ -18,7 +17,7 @@ from .model import (
     check_launch_state, check_ledger_entry, check_settlement, check_writer_entry, check_writer_ledger, claimed,
     artifact_roles, competing_writer, evidence_roles, lane_attempt, launch_identity, launch_view, needs_approved_inputs, needs_approved_tests,
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
-    never_launched_settlement, proves_never_launched, require_claimed_producer, require_complete_original,
+    never_launched_settlement, require_claimed_producer, require_complete_original,
     require_inactive_writer, require_never_launched,
     ANSWERS, CARRIED_GAPS, CHANGES, CLAIMS, GAP_REASONS, OPEN_ITEMS, require_lane_inputs,
     require_new_assignment, require_on_route, require_registered_round, require_retirable, require_review_input,
@@ -40,11 +39,11 @@ from .model import (
     require_unfrozen_producer, requires_production_history, slice_predecessor, test_correction,
     writer_conflict,
     # Continuity of interrupted workers
-    WAKE_STATUSES, continuation_peers, continuation_stop, published_worker, require_assigned_model,
+    continuation_peers, continuation_stop, published_worker, require_assigned_model,
     require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
     require_reconciled_owner, unattributed, unpublished_worker,
     # Observed checks (ADR-023)
-    CHECK_FORMATS, RUN_CHECK, bound_tests, check_binding, check_receipt_proof, digest_of, junit_summary, named_tests,
+    check_binding, check_receipt_proof, digest_of, junit_summary, named_tests,
     # Execution output (ADR-025)
     NOT_OUTPUT, authored_twin, evidence_directory, execution_output,
     # Feedback
@@ -52,7 +51,7 @@ from .model import (
     # What agents read (ADR-050)
     handoff_view, task_sheet,
     # Findings and rulings of a checked round (ADR-051)
-    ISSUE_FIELDS, MARKS, OPEN_STATES, RULING, STATES, UNTESTABLE, check_findings, check_gap_reasons, check_ruling,
+    MARKS, OPEN_STATES, RULING, STATES, UNTESTABLE, check_findings, check_gap_reasons, check_ruling,
     check_ruling_record, finding_ref, ruling_fields, short_ref,
     # The last look at what the reviews left open (ADR-052)
     STAYS, check_last_look, owner_decides,
@@ -60,10 +59,9 @@ from .model import (
     coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )
 from .records import (
-    CHECK_RECEIPT, CHECK_RECEIPT_FIELDS, check_receipt_path, check_receipt_sequences, check_receipt_text,
+    check_receipt_path, check_receipt_sequences, check_receipt_text,
     read_check_receipt,
-    CONTINUITY_MARKER, EXECUTION_EVENT, LAUNCH_CLAIM, LAUNCH_HOST, OUTCOME, RECEIPT, RECORD_NAMES, REVIEW_HOST,
-    REVIEW_SETTLEMENT, SETTLEMENT, VERDICT,
+    RECORD_NAMES,
     parse_continuation, parse_execution_event, parse_launch_claim, parse_launch_host, parse_upgrade_record,
     read_dispatch, read_feedback, read_outcome, read_settlement, read_validation,
 )

@@ -373,8 +373,6 @@ def resume_check(args):
                     violations.append({'code': 'outcome_digest', 'message': f'Original outcome digest conflicts for {assignment}'})
                 try:
                     outcome_fields = validate_one(round_path, assignment, attempt)
-                    if not isinstance(outcome_fields, dict):
-                        raise Failure('handoff_invalid', 'Outcome validation returned no metadata')
                 except Failure as exc:
                     violations.append({'code': 'outcome_invalid', 'message': str(exc)})
                 else:

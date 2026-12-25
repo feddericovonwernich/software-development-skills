@@ -31,12 +31,10 @@ def ledger(current):
     return history, record
 
 
-def answers(current, *, next_record_current=True):
+def answers(current):
     history, record = ledger(current)
     projected = retry._state(history)
-    stall = record('stalled', 4)
-    if next_record_current:
-        stall['objective_history'] = True  # every record `retry record` writes today
+    stall = record('stalled', 4, objective_history=True)  # as every record `retry record` writes today
     try:
         retry._state([*history, stall])
         replay = 'another stall accepted'
@@ -47,14 +45,27 @@ def answers(current, *, next_record_current=True):
 
 
 class RetryBudgetDecisionTest(unittest.TestCase):
-    def test_current_ledgers_agree_that_a_halted_budget_needs_a_different_action(self):
-        self.assertEqual(answers(current=True), dict(
-            projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='refused: retry_halted'))
-
-    def test_a_new_stall_on_a_legacy_ledger_is_judged_on_the_whole_history(self):
-        self.assertEqual(answers(current=False), dict(
-            projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='refused: retry_halted'))
+    def test_a_halted_budget_needs_a_different_action_on_a_current_or_a_legacy_ledger(self):
+        for current in (True, False):
+            with self.subTest(current=current):
+                self.assertEqual(answers(current), dict(
+                    projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='refused: retry_halted'))
 
     def test_records_an_earlier_release_wrote_replay_under_their_rules(self):
-        # Old releases reset the stall count after each repair. Their records stay valid (ADR-006).
-        self.assertEqual(answers(current=False, next_record_current=False)['replay'], 'another stall accepted')
+        # Old releases renewed the stalls and the upgrade after each repair, and an ambiguous attempt could turn out
+        # a third stall. Their records stay valid (ADR-006).
+        history, record = ledger(current=False)
+        repaired = [*history, record('stalled', 4), record('stalled', 5)]
+        state = retry._state([*repaired, record('upgraded', 6, model=MODEL)])
+        self.assertEqual((state['historicalUpgrades'], state['totalStalls']), (2, 4))
+        stalls = history[:2]
+        self.assertEqual(retry._state([*stalls, record('unknown', 3), record('stalled', 3)])['totalStalls'], 3)
+        strategy = [*stalls, record('strategy', 3, reason='r', expected='e'), record('prepared', 3, dispatch='d.md'),
+                    record('resolved', 3)]
+        for name, code, records in (
+                ('a model retained before any reset', 'upgrade_not_allowed', [*repaired, record('retained', 6, model=MODEL)]),
+                ('after a current record', 'retry_halted', [*ledger(current=True)[0], record('stalled', 4)]),
+                ('after a strategy, which old releases did not know', 'retry_halted', [*strategy, record('stalled', 4)])):
+            with self.subTest(name), self.assertRaises(Failure) as caught:
+                retry._state(records)
+            self.assertEqual(caught.exception.code, code)

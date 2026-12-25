@@ -142,7 +142,7 @@ function past(words: string[], valued: string[]): string[] {
   return words.slice(i);
 }
 
-export type Finding = 'merge' | 'force_push' | 'protection' | 'push' | 'pull_request';
+type Finding = 'merge' | 'force_push' | 'protection' | 'push' | 'pull_request';
 
 export function publication(words: string[]): Finding | undefined {
   if (words.includes('--help')) return;

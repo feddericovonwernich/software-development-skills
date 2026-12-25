@@ -11,9 +11,13 @@ import sys
 import unittest
 
 from support.cli import FACTORY
+from support.handoff import metadata
+from support.proof import ProofFixture, TESTS as ASSERTION, CORRECTED
 from support.ticket import never, refuses
 
 sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli._rework import required_again
 from factorylib.delivery.gate import corrections
 from factorylib.delivery.retry import budget, check_resolution, review_resolution
 from factorylib.delivery.ticket import (
@@ -64,6 +68,24 @@ def decide(records=SPENT, attempts=ATTEMPTS, *, earned=LATEST, reopened=True, re
         retired=lambda: frozenset((f'proof-{n}', n) for n in retired))
 
 
+class RecordedReworkTest(ProofFixture):
+    def test_authorship_survives_an_interruption_but_unfinished_edits_earn_no_new_proof(self):
+        # Modify a tracked file: distinguishing its author's bytes from the committed original requires the baseline.
+        self.tests = self.root / 'summary'
+        author = self.write_tests(1, ASSERTION)
+        self.work('proof', 1)
+        _, interrupted = self.prepare('other', 1)
+        self.factory('dispatch', 'reserve', interrupted['dispatch'], '--digest', interrupted['sha256'])
+        self.factory('dispatch', 'settle', interrupted['dispatch'], '--authorized', '--writer-inactive',
+                     '--reason', 'Exited without publishing')
+        self.decide()
+        self.work('tests-fix', 1, tests=CORRECTED, stalled=True)
+        opened = layout('open', self.record, '--worktree', self.root)
+        args = opened, metadata(self.delivery / 'ticket-run.md'), 'tests', 'ticket'
+        self.assertEqual(required_again(*args, 'tests'), {('tests-1', 1, str(author.with_name('dispatch.md')))})
+        self.assertFalse(required_again(*args, 'proof'))
+
+
 class ReworkFactsTest(unittest.TestCase):
     def test_a_recorded_correction_of_a_reviewed_path_is_new_work(self):
         proof, bound = record(began='v1'), {TESTS: 'v1'}
@@ -77,6 +99,7 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertTrue(found('v2', record(began='v1', captured=['v1', 'v2'])), 'captured before and after the edit')
         self.assertTrue(found(None, dict(record(began='v1'), changed={TESTS: None})), 'a deletion is a correction')
         self.assertFalse(found('v1', writer), 'reverted')
+        self.assertFalse(found('v1', record(began='v1', captured=['v1'])), 'the reviewed file handed in again')
         self.assertFalse(found('v3', writer), 'edited again, and nobody recorded it')
         self.assertFalse(found('v2'), 'no completed attempt left it')
         self.assertFalse(found(UNKNOWN, writer))
@@ -92,14 +115,17 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertEqual(added({TESTS: UNKNOWN}, [{TESTS, beside}]), set(), 'the reviewed patch does not apply')
         writer = dict(record(began=None), changed={beside: 'v1'})
 
-        def found(began, captured=None):
-            latest = dict(record(), began=lambda name: began if name == beside else 'same')
+        def found(began, captured=None, **left):
+            latest = dict(record(), began=lambda name: began if name == beside else 'same', **left)
             latest['captured'] = {beside: {captured}} if captured else {}
             return corrected(reviewed, latest, [writer], lambda name: 'v1' if name == beside else 'same', [beside])
 
         self.assertTrue(found(None))
         self.assertFalse(found('v0'), 'the file was there: the patch only carries it')
         self.assertFalse(found(None, 'draft'), 'what it left is unknown: it handed in a file that it may have taken back')
+        self.assertFalse(found(None, unread=True), 'nor is it known what an interrupted attempt left')
+        self.assertFalse(found(None, changed={beside: 'v0'}), 'it wrote the file itself')
+        self.assertTrue(found('v0', changed={beside: None}), 'it removed the file, which came back')
 
     def test_only_the_worker_that_wrote_the_rejected_bytes_is_their_author(self):
         def wrote(latest, *others, reviewed='v1'):
@@ -118,6 +144,7 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertFalse(wrote(record(began='v1')))
         self.assertFalse(wrote(record(began='v1', captured=['v1'])))
         self.assertFalse(wrote(record(began=UNKNOWN, changed='v1')))
+        self.assertTrue(authored({'tests/test_first.py': 'same', TESTS: 'v1'}, record(began='v0', changed='v1'), ()), 'one of the reviewed files')
 
     def test_only_a_standing_request_for_changes_authorizes_the_correction(self):
         def asked(action, *rejections):
@@ -158,35 +185,46 @@ class CompletedObjectiveTest(unittest.TestCase):
         late = [item('stalled', 1), item('stalled', 3), item('resolved', 2)]
         self.assertIsNone(review_resolution(replay(late), accepted), 'dispatched before the halt, settled after it')
 
-    def test_the_success_must_be_accepted_and_its_work_required_again(self):
-        found = decide(earned=frozenset(), reopened=False)
-        self.assertEqual((found['actions'], found['resetAvailable'], 'resetAction' in found), (['review'], False, False))
-
     def test_the_owner_can_renew_a_completed_objective_that_nothing_admits(self):
         found = decide(earned=frozenset())
         self.assertEqual((found['actions'], found['canBlock'], found['resetAvailable'], 'resetAction' in found),
                          (['review'], False, True, False))
-        self.assertFalse(decide(earned=frozenset(), renewable=False)['resetAvailable'])
+        for option in ('renewable', 'reopened'):
+            found = decide(earned=frozenset(), **{option: False})
+            self.assertEqual((found['actions'], found['resetAvailable'], 'resetAction' in found), (['review'], False, False), option)
         lapsed = [*SPENT, PREPARED, item('stalled', 5)]
         self.assertFalse(decide(lapsed)['resetAvailable'])
         self.assertTrue(decide(lapsed, retired=[5])['resetAvailable'])
+        self.assertFalse(decide(SPENT[:5], ATTEMPTS[:3], earned=frozenset())['resetAvailable'], 'an attempt is left')
 
-    def test_an_unlaunched_reservation_is_no_stall_and_no_excuse(self):
+    def test_exhaustion_counts_only_real_stalls_since_the_last_reset(self):
         def shown(records, attempts, *retired):
             return exhaustion_demonstrated(records, attempts, lambda: {(f'proof-{n}', n) for n in retired})
 
+        first, plan = STALLS[0], item('strategy', 1)
+        self.assertTrue(shown([first], [attempt(1, 'PARTIAL')]))
+        self.assertTrue(shown([plan, item('prepared', 1, dispatch='d1')], [attempt(1, 'PARTIAL')]))
+        for records, attempts in (([first], [attempt(1)]), ([first], []), ([plan], [attempt(1, 'PARTIAL')])):
+            self.assertFalse(shown(records, attempts))
+        renewed = [first, dict(disposition='reset'), item('stalled', 2), item('stalled', 3)]
+        self.assertTrue(shown(renewed, [attempt(2, 'NO_PROGRESS'), attempt(3, 'NO_PROGRESS')]))
+        self.assertFalse(shown(renewed, [attempt(1, 'NO_PROGRESS'), attempt(3, 'NO_PROGRESS')]))
+        # An unlaunched reservation is no stall and no excuse.
         unlaunched = [*STALLS, *reserved('strategy', 3), item('stalled', 3)]
         failed = [*unlaunched, *reserved('upgraded', 4), item('stalled', 4)]
         self.assertTrue(shown(failed, [*STALLED, attempt(4, 'NO_PROGRESS')], 3))
         self.assertFalse(shown(failed, [*STALLED, attempt(4, 'NO_PROGRESS')]), 'nobody verified that it never ran')
         self.assertFalse(shown(failed, STALLED, 3, 4), 'neither reservation was tried')
-        self.assertFalse(shown(failed, [STALLED[1], attempt(4, 'NO_PROGRESS')], 1, 3), 'the halt needs its two real stalls')
+        for real, missing in ((STALLED[1], 1), (STALLED[0], 2)):
+            self.assertFalse(shown(failed, [real, attempt(4, 'NO_PROGRESS')], missing, 3), 'the halt needs its two real stalls')
+        self.assertFalse(shown(failed, [*STALLED, attempt(4)], 3), 'the last one completed')
 
     def test_a_preparation_lapses_with_the_work_it_was_prepared_for(self):
         held = replay([*SPENT, PREPARED])
         check_resolution(held, LATEST)
         refuses(self, 'dispatch_stale', check_resolution, held, frozenset())
         check_resolution(replay(SPENT), frozenset())
+        self.assertEqual(decide([*SPENT, PREPARED], earned=frozenset())['actions'], ['review'])
 
     def test_an_interrupted_preparation_resumes_on_its_own_route(self):
         state = replay([*SPENT, PREPARED])

@@ -69,10 +69,10 @@ class RoundQualificationTest(unittest.TestCase):
         return worker, dict(children=[delivery.digest(one), delivery.digest(two)],
                             parent=delivery.digest(parent), integration=delivery.digest(final))
 
-    def test_accepted_children_require_fresh_parent_and_integration(self):
-        worker, expected = self._implemented()
+    def test_accepted_children_and_their_rechecks_require_ordered_originals_and_fresh_parent_and_integration(self):
+        worker, original = self._implemented()
         current = worker.inspect()
-        self.assertEqual(incremental._milestones(current), expected)
+        self.assertEqual(incremental._milestones(current), original)
         attempts = current['attempts']
         attempts[1:3] = reversed(attempts[1:3])
         with self.assertRaisesRegex(ValueError, 'ordered'):
@@ -85,8 +85,7 @@ class RoundQualificationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'NOT_EXERCISED'):
             incremental._milestones(current)
 
-    def test_unchanged_children_require_scoped_originals_and_ordered_fresh_rechecks(self):
-        worker, original = self._implemented()
+        # Only the inspected copy changed. Restart storage on the original delivery.
         worker.prepare(6, '--restart-step', 'storage', role='fixer')
         worker.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
         worker.verify_count('count(iter([1]))', '1')

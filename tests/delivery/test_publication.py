@@ -28,6 +28,8 @@ class PublicationTest(HandoffFixture):
         self.assertEqual(receipt['producer']['factoryBuild'], metadata(self.outcome)['factoryBuild'])
         self.assertEqual(receipt['operation'], 'outcome')
         self.assertEqual(receipt['evidence'], [self.evidence])
+        # Resume the canonical receipt left by a prior build, regardless of JSON insertion order.
+        self.receipt.write_text(json.dumps(receipt, sort_keys=True) + '\n')
         inode = self.receipt.stat().st_ino
         self.outcome.unlink()  # Interruption after the first atomic publish.
         self.factory('run', 'resume-check', self.record, status=1)

@@ -3,8 +3,8 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    COORDINATION_SCHEMA, DELIVERY_OPERATIONS, LEGACY_JOURNALS, NEXT_RECOVERY,
-    PLANNING_OPERATIONS, RECOGNIZED_OUTCOMES, RECOVERY_STEPS, SECRET_NAMES, TICKET_DISPATCH, accepts_outcome,
+    COORDINATION_SCHEMA,
+    RECOGNIZED_OUTCOMES, RECOVERY_STEPS, accepts_outcome,
     admit_recovery, approved_matrix, assigned_attempt, assignment_identity, attempt_number, blocked_fields,
     blocked_reconciliation, check_blockable, check_blocked_link, check_closure_checks, check_continuation,
     check_coordination_event, check_coordination_names, check_dispatch_refs, check_pin, check_plan_request,
@@ -27,7 +27,7 @@ from .model import (
     require_initial_successor, require_integration, require_latest_assignment, require_markdown,
     require_matched_blocked, require_narrative, require_new_hold, require_new_run, require_next_attempt,
     require_no_answer_binding, require_original_owner, require_orphan_pin,
-    require_owner_attempt, require_owner_dispatch, require_owner_process, require_owner_report, require_owner_ticket, require_pinned_brief,
+    require_owner_attempt, require_owner_dispatch, require_owner_report, require_owner_ticket, require_pinned_brief,
     require_pinned_run, require_pinned_ticket_dispatch, require_preserved_refs, require_ready_successor,
     require_reconciled_ticket, require_replacement_owner, require_replacement_resume, require_report_fields,
     require_resolved_holds, require_resumable_brief, require_resumable_status, require_same_handoff,
@@ -44,15 +44,15 @@ from .model import (
     check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
     require_native_owner, require_original_host, require_prompt_target, require_startup_pane,
     require_upgradable_delivery, require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action,
-    upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
+    upgrade_hold, upgrade_receipt, upgrade_reservation,
     # Whether a completed attempt must be worked on again (ADR-049)
     UNKNOWN, added, authored, corrected, identity,
     # Assigned units
     assignment_brief, dispatch_body,
     # Blockage
-    awaited_review, bears_on_blockage, blockage_rows, delivery_next, waiting_objectives,
+    awaited_review, blockage_rows, delivery_next, waiting_objectives,
     # How a BLOCKED handoff pairs with its planning status (ADR-036)
-    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, linked_handoff, paired,
+    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, linked_handoff,
     preflight_copy, recorded_pairing, replay_pairing, require_generic_report, require_no_handoff,
     # Verifying a retained candidate (ADR-022)
     VERIFICATION_CAUSES, admit_verification, check_verification_request, require_verification, unverifiable,
@@ -67,7 +67,7 @@ from .model import (
     # The confirmed intake a delivery is built from (ADR-046)
     awaits_intake, brief_intake, pending_intake, pinned_intake, require_pinnable, require_pinned_intake, same_planning,
     # What checked reviews leave behind (ADR-051, ADR-052)
-    check_debt_ticket, check_issue, delivery_marker, filing_digest, filing_where, find_leftover, fixed_binding, held_items, is_fixed, issue_text, leftover_end,
+    check_debt_ticket, check_issue, delivery_marker, filing_digest, filing_where, find_leftover, fixed_binding, held_items, is_fixed, leftover_end,
     leftover_goes, leftover_marker, leftover_text, leftovers, look_pin, new_look_pin, owner_answers, plan_filing, require_answered, require_by_hand, require_end,
     require_ends, require_finished, require_issue_chosen, require_looked, require_other_ticket, require_publishable, require_read, require_ruled,
     search_since, unfinished, was_sent, with_owner,

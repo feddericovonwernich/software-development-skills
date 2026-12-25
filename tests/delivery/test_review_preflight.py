@@ -5,11 +5,18 @@ and the remedy; a refused round is never registered.
 """
 import json
 from pathlib import Path
+import sys
 
 from support import factory_process
 from support.cli import FACTORY
 from support.closure import ClosureFixture
 from support.handoff import digest, metadata
+from support.ticket import refuses
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli.gate import delivery_route
+from factorylib.cli.review import producers
 
 
 class PreflightCase(ClosureFixture):
@@ -20,11 +27,24 @@ class PreflightCase(ClosureFixture):
                                      capture_output=True, text=True, timeout=10)
         return json.loads(result.stdout)
 
-    def produce(self, gate, scope, number, role, evidence, writer):
+    def produce(self, gate, scope, number, role, evidence, *, baseline=None):
         """An accepted production on its own producer round; return its original outcome."""
         producer = Path(self.factory('round', 'create', self.record, gate, str(number), '--scope', scope,
                                      '--decision', 'Produce', '--binding', 'a' * 64)['round'])
-        original = self.publish(producer, role, evidence)
+        if baseline:
+            body = self.root / 'body.md'
+            prepared = self.factory('dispatch', 'prepare', producer, role, '--assignment', 'baseline',
+                                    '--attempt', '1', '--body', body)
+            original = Path(prepared['outcome'])
+            fields = self.root / 'baseline.json'
+            fields.write_text(json.dumps(dict(writer=prepared['writer'], status='COMPLETE', evidence=[evidence],
+                                              checks=[dict(name='baseline', revision=baseline, evidence=evidence['path'])])))
+            self.factory('artifact', 'publish', self.record, original.relative_to(self.delivery),
+                         '--fields', fields, '--body', body)
+            self.factory('handoff', 'accept', producer, 'baseline', '1', '--writer', prepared['writer'],
+                         '--digest', digest(original))
+        else:
+            original = self.publish(producer, role, evidence)
         self.originals.setdefault((gate, scope), []).append(original)
         return original
 
@@ -68,7 +88,7 @@ class StagedFieldPreflightTest(PreflightCase):
         self.review('architecture')
         self.review('tests', 'plan')
         inputs, evidence = self.slice_tests('slice-01', self.base, 'assert count([1]) == 1\n')
-        original = [self.produce('tests', 'slice-01', 3, 'author', evidence, 'tests-author')]
+        original = [self.produce('tests', 'slice-01', 3, 'author', evidence, baseline=self.base)]
         proof = inputs['proof']
         without = lambda key: {k: v for k, v in inputs.items() if k != key}
         for change, finding in (
@@ -88,14 +108,21 @@ class StagedFieldPreflightTest(PreflightCase):
             path = self.create('tests', 'slice-01', number, {**inputs, 'proof': {**proof, 'baseline': classification}},
                                original)
             self.assertIsInstance(path, Path)
+        brief = metadata(self.delivery / 'ticket-run.md')
+        opened = layout('open', str(self.record))
+        # A review cannot adopt a producer numbered as late as the review itself.
+        refuses(self, 'invalid_round', producers, dict(metadata(path), round=3), brief, brief['rounds'][:-1],
+                opened, json.loads((self.delivery / metadata(path)['manifest']).read_text()))
         self.approve_round(path, evidence)
-        self.gate({'path': str(path), 'binding': metadata(path)['binding']})
+        checked_tests = self.gate({'path': str(path), 'binding': metadata(path)['binding']})
         # The next slice starts from the approved GREEN candidate, not the ticket's baseline.
         green = self.review('code', 'slice-01', inputs=self.bind('slice-01-green', self.first, 'Setup and behavior passed'),
                             revision=self.first)
-        self.gate(green)
+        # The producer's explicit baseline follows the log into both its own and downstream reviews.
+        for checked in (checked_tests, self.gate(green)):
+            self.assertEqual(checked['baselines'][evidence['sha256']], [self.base])
         inputs, evidence = self.slice_tests('slice-02', self.first, 'assert count([]) == 0\n')
-        original = [self.produce('tests', 'slice-02', 3, 'author', evidence, 'tests-author')]
+        original = [self.produce('tests', 'slice-02', 3, 'fixer', evidence)]
         findings = self.refused(self.create('tests', 'slice-02', 4, without('revision'), original),
                                 ('predecessor_revision', 'revision', 'rebind'))
         self.assertIn({'revision': self.first}, next(f for f in findings if f['field'] == 'revision')['candidates'])
@@ -107,7 +134,7 @@ class StagedFieldPreflightTest(PreflightCase):
         """Whole-ticket control passes; a correction needs a fixer's fresh, attributable observations."""
         self.review('architecture')
         inputs = {**self.final[0], 'proof': self.baseline_proof(self.final[1])}
-        original = [self.produce('tests', 'ticket', 3, 'author', self.final[1], 'tests-author')]
+        original = [self.produce('tests', 'ticket', 3, 'author', self.final[1])]
         self.refused(self.create('tests', 'ticket', 4, {k: v for k, v in inputs.items() if k != 'baseline_revision'},
                                  original), ('baseline_commit', 'baseline_revision', 'rebind'))
         old = self.create('tests', 'ticket', 4, inputs, original)
@@ -115,21 +142,25 @@ class StagedFieldPreflightTest(PreflightCase):
         self.gate({'path': str(old), 'binding': metadata(old)['binding']})
         obsolete = self.retain('before-correction.log', 'Old assertion failed against the predecessor')
         self.report(status='BLOCKED', evidence=[obsolete])
+        orphan = self.retain('prior-attempt.log', 'Observed by an attempt whose evidence no review cites')
+        intervening = self.produce('tests', 'ticket', 5, 'author', orphan)
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
         fixed, fresh = self.corrected('fixed')
         fixed.update(technical_artifact=fixed['artifact'][0]['path'], proof=self.baseline_proof(fresh))
-        # A renamed copy of an observation made before the correction is not fresh.
-        renamed = self.retain('renamed.log', (self.delivery / obsolete['path']).read_text())
-        fixers = [*original, self.produce('tests', 'ticket', 5, 'fixer', renamed, 'tests-fixer')]
-        stale = {**fixed, 'evidence': [renamed], 'proof': self.baseline_proof(renamed)}
-        self.refused(self.create('tests', 'ticket', 6, stale, fixers),
-                     ('renewal_stale_evidence', 'proof.baseline_setup_evidence', 'new_proof'))
+        # A renamed copy of an observation made before the correction, reported or never reviewed, is not fresh.
+        fixers = [*original, intervening]
+        for number, earlier in ((6, obsolete), (7, orphan)):
+            renamed = self.retain(f'renamed-{number}.log', (self.delivery / earlier['path']).read_text())
+            fixers.append(self.produce('tests', 'ticket', number, 'fixer', renamed))
+            stale = {**fixed, 'evidence': [renamed], 'proof': self.baseline_proof(renamed)}
+            self.refused(self.create('tests', 'ticket', 8, stale, fixers),
+                         ('renewal_stale_evidence', 'proof.baseline_setup_evidence', 'new_proof'))
         # Unchanged test bytes are not a correction.
-        self.refused(self.create('tests', 'ticket', 6, {**inputs, 'evidence': [renamed],
+        self.refused(self.create('tests', 'ticket', 8, {**inputs, 'evidence': [renamed],
                                                         'proof': self.baseline_proof(renamed)}, fixers),
                      ('renewal_unchanged', 'artifact', 'fix'))
-        fixers.append(self.produce('tests', 'ticket', 7, 'fixer', fresh, 'tests-fixer'))
-        path = self.create('tests', 'ticket', 8, fixed, fixers)
+        fixers.append(self.produce('tests', 'ticket', 8, 'fixer', fresh))
+        path = self.create('tests', 'ticket', 9, fixed, fixers)
         self.assertIsInstance(path, Path)
         self.approve_round(path, fresh)
         self.gate({'path': str(path), 'binding': metadata(path)['binding']})
@@ -152,7 +183,7 @@ class MetadataRebindTest(PreflightCase):
                      '--correction-scope', 'slice-02')
         fixed, fresh = self.corrected('second-red', self.first)
         fixed['technical_artifact'] = fixed['artifact'][0]['path']
-        fixer = self.produce('tests', 'slice-02', 5, 'fixer', fresh, 'tests-fixer')
+        fixer = self.produce('tests', 'slice-02', 5, 'fixer', fresh)
         originals = self.originals['tests', 'slice-02']
         before = {p: p.read_bytes() for p in (*originals, *map(Path, (r['path'] for r in rounds)))}
         # The incident's binding: corrected bytes, no exact predecessor revision and no proof.
@@ -165,6 +196,11 @@ class MetadataRebindTest(PreflightCase):
         self.assertIsInstance(rebound, Path)
         self.assertEqual({p: p.read_bytes() for p in before}, before)
         self.assertEqual(metadata(rebound)['accepted_producers'][-1]['sha256'], digest(fixer))
+        opened = layout('open', self.record, '--worktree', self.root)
+        pending = [dict(gate='tests', scope='slice-02')]
+        route = delivery_route(opened, metadata(Path(opened['ticket_run'])), pending)
+        self.assertEqual(route['code', 'slice-02'], (('tests', 'slice-02'), True))
+        self.assertIsNone(route['code', 'slice-01'])
         entry = {'path': str(rebound), 'binding': metadata(rebound)['binding']}
         # Fresh B reviews the binding alone: no earlier verdict is among its sources.
         verdicts = {digest(Path(item['outcome'])) for r in rounds for item in metadata(Path(r['path']))['assignments']
@@ -190,7 +226,7 @@ class MetadataRebindTest(PreflightCase):
         self.gate(rounds[5], 1)
         stale = json.loads(Path(rounds[5]['manifest']).read_text())
         rerun = self.retain('slice-02-rerun.log', f'{self.head} setup and behavior passed after the correction')
-        author = self.produce('code', 'slice-02', 7, 'author', rerun, 'worker')
+        author = self.produce('code', 'slice-02', 7, 'author', rerun)
         producers = [self.delivery / p['path'] for p in stale.pop('producers')]
         self.refused(self.create('code', 'slice-02', 8, stale, [*producers, author]),
                      ('green_stale', 'proof.setup_evidence', 'new_proof'))

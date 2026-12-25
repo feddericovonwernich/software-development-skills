@@ -35,15 +35,21 @@ class AssignedUnitModelTest(unittest.TestCase):
         integrate = assignment_brief(self.fields(step='integrate', recheck={'after': 'a' * 64}))
         self.assertEqual((integrate['kind'], integrate['integration'], integrate['downstream']), ('integrate', True, []))
         self.assertNotIn('integrate', integrate['context'])
+        unintegrated = assignment_brief(dict(self.fields(step='schema'), steps=STEPS[:2]))
+        self.assertEqual((unintegrated['downstream'], unintegrated['context']), (['storage'], {'decision': 'Implement count behavior'}))
 
     def test_milestone_is_never_integration(self):
         children = [dict(id='empty', writes=['cli.py'], check='Empty prints zero'),
-                    dict(id='many', writes=['cli.py'], check='Two print two')]
+                    dict(id='many', writes=['cli.py'], check='Two print two'), dict(id='wide', writes=['cli.py'], check='Ten align')]
+        self.assertEqual(assignment_brief(self.fields(step='integrate', milestones=children, milestone=children[1]))['downstream'],
+                         ['wide', 'integrate'])
         brief = assignment_brief(self.fields(step='integrate', milestones=children, milestone=children[0]))
         self.assertEqual((brief['unit'], brief['kind'], brief['checkpoint']), ('empty', 'milestone', 'integrate'))
         self.assertFalse(brief['integration'])
-        self.assertEqual(brief['downstream'], ['many', 'integrate'])
+        self.assertEqual(brief['downstream'], ['many', 'wide', 'integrate'])
         self.assertEqual(brief['context']['parent'], {'id': 'integrate', 'check': 'CLI prints the stored count'})
+        self.assertIn('one part of `integrate`, which is checked separately: CLI prints the stored count',
+                      dispatch_body(self.fields(step='integrate', milestones=children, milestone=children[0]), 'Do it.\n')[1])
 
     def test_body_order_and_dispatches_without_a_checkpoint(self):
         notes = 'Integrate the CLI so it prints the stored count.\n'
@@ -52,6 +58,16 @@ class AssignedUnitModelTest(unittest.TestCase):
         places = [body.index(part) for part in (TASK, DETAILS, notes, FINISH, BACKGROUND)]
         self.assertEqual(places, sorted(places))
         self.assertIn('This proves only this unit, not the integrated behavior.', body)
+        self.assertIn('- Change only: `counts.py`\n- Done when: Empty count is zero\n', body)
+        for background in ('This work belongs to: Implement count behavior', 'Later, each in its own assignment: `integrate`',
+                           'What `integrate` will show: CLI prints the stored count'):
+            self.assertIn(background, body[places[-1]:])
+        whole = dispatch_body(self.fields(step='integrate'), notes)[1]
+        self.assertIn('connect the finished parts', whole)
+        self.assertNotIn('Later, each', whole)
+        self.assertIn(BACKGROUND, whole)
+        alone = dict(self.fields(step='integrate'), decision=None, steps=STEPS[2:])
+        self.assertNotIn(BACKGROUND, dispatch_body(alone, notes)[1])
         unit, body = dispatch_body(dict(role='author', gate='code'), 'Do it.\n')
         self.assertIsNone(unit)
         self.assertTrue(body.startswith(f'Do it.\n\n{IMPLEMENTATION_DUTY}\n\n{FINISH}\n'))
@@ -69,11 +85,14 @@ class AssignedUnitModelTest(unittest.TestCase):
 
     def test_every_producer_is_told_when_it_is_finished(self):
         """Authors of tests reported PARTIAL because nothing said that the expected failure completes them."""
-        for gate, says in (('tests', 'it is not a failing behavior'), ('architecture', 'done in full'), ('documentation', 'done in full')):
+        self.assertIn('the change is made in full and its check passes', dispatch_body(self.fields(step='storage'), 'Do it.\n')[1])
+        for gate, says in (('tests', 'it is not a failing behavior'), ('architecture', 'done in full'),
+                           ('documentation', 'which decisions you documented')):
             unit, body = dispatch_body(dict(role='author', gate=gate), 'Write it.\n')
             self.assertEqual((unit, body.count(FINISH)), (None, 1))
             self.assertTrue(body.startswith('Write it.\n'))
             self.assertIn(says, body[body.index(FINISH):])
+            self.assertIn('Attach the full text of what you wrote', body)
             self.assertNotIn(IMPLEMENTATION_DUTY, body)
 
     def test_only_optional_background_may_be_missing(self):
@@ -111,12 +130,23 @@ class AssignedUnitModelTest(unittest.TestCase):
         for wrong in ('PARTIAL', 'diff', 'documentation'):
             self.assertNotIn(wrong, body)
         self.assertIn('**NO_PROGRESS**: the check ran and failed', body)
+        for says in ('Do not edit product', '- Change only: nothing\n', '**COMPLETE**: the check passes on the unchanged candidate.',
+                     f"The candidate is `{'a' * 40}`, approved in code/plan."):
+            self.assertIn(says, body)
+        brief = assignment_brief(dict(role='author', gate='code', check=check, verify_retained=retained))
+        self.assertEqual((brief['kind'], brief['writes'], brief['recheck'], brief['integration'], brief['downstream']),
+                         ('verify', [], False, False, []))
 
     def test_only_work_reviewed_as_a_whole_reports_its_matrix_and_documentation(self):
-        whole = 'which approved test matrix and baseline'
+        whole, child = 'which approved test matrix and baseline', dict(id='empty', writes=['cli.py'], check='Empty prints zero')
         for fields, says in ((self.fields(step='integrate'), True), (dict(role='author', gate='code'), True),
-                             (self.fields(step='storage'), False), (dict(role='author', gate='tests'), False)):
+                             (self.fields(step='storage'), False), (dict(role='author', gate='tests'), False),
+                             (self.fields(step='integrate', milestones=[child], milestone=child), False)):
             self.assertEqual(whole in dispatch_body(fields, 'Do it.\n')[1], says, fields)
+        for role, findings in (('author', False), ('fixer', True)):
+            body = dispatch_body(dict(role=role, gate='code'), 'Do it.\n')[1]
+            self.assertEqual('For each finding, say what you changed' in body, findings)
+            self.assertIn('if you changed code, its diff', body)
 
 
 class AssignedUnitTest(ObjectiveFixture):

@@ -1,11 +1,16 @@
 """Closure routes: checklists, staging boundaries, legacy assessment and escalation."""
 import json
 from pathlib import Path
+import sys
 
 import yaml
 
-from support.closure import ClosureFixture
+from support.closure import FACTORY, ClosureFixture
 from support.handoff import metadata
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli.gate import delivery_route
 
 
 class ClosureRouteTest(ClosureFixture):
@@ -112,6 +117,11 @@ class ClosureRouteTest(ClosureFixture):
         resumed = self.factory('run', 'resume-check', self.record)['routes']
         self.assertEqual(resumed[:-1], history)
         self.assertTrue(resumed[-1]['staged'])
+        # The former final gate is off the new route. The plan lacks an architecture round, not just its approval.
+        self.factory('round', 'create', self.record, 'tests', '1', '--scope', 'plan',
+                     '--decision', 'Plan the slices', '--binding', 'a' * 64)
+        opened = layout('open', self.record, '--worktree', self.root)
+        self.assertEqual(delivery_route(opened, metadata(brief), []), {('tests', 'plan'): (('architecture', 'ticket'), False)})
 
     def test_escalation_is_not_reversible_by_selecting_light(self):
         light = self.review('final', mode='light')

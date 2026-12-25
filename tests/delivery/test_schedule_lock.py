@@ -73,10 +73,19 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
     def kept(self):
         return [json.loads((path / 'owner.json').read_bytes()) for path in (self.directory / 'ended-owners').iterdir()]
 
-    def test_a_fresh_session_takes_the_lock_of_an_ended_coordinator_and_keeps_the_original(self):
+    def test_a_fresh_session_takes_only_the_lock_of_an_ended_coordinator_and_keeps_the_original(self):
         old = self.run_as(self.session('old', 'w1:p1'))
-        self.end()
         fresh = self.session('fresh', 'w1:p2')
+        self.held(fresh, 'is still running')
+        self.end(0)
+        self.observe(agent('w1:p7', 'old', 'owner', 'idle', self.root))
+        self.held(fresh, 'still open in pane w1:p7')
+        # A restored pane that is not a plain shell may still be the coordinator's.
+        self.observe(agent('w1:p1', 'other', 'owner', 'idle', self.root))
+        self.held(fresh, 'cannot identify every pane')
+        with patch.object(schedule._runtime, 'snapshot', return_value=None):
+            self.held(fresh, 'cannot identify every pane')
+        self.observe()
         taken = self.run_as(fresh)
         self.assertEqual((taken['session_id'], json.loads(self.metadata.read_bytes())), ('fresh', taken))
         self.assertEqual(self.kept(), [old])
@@ -91,22 +100,6 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
         self.identity.write_text(f'{A}/{SECOND}')
         self.run_as(self.session('fresh', 'w1:p2'))
         self.assertEqual(len(self.kept()), 1)
-
-    def test_a_running_coordinator_keeps_its_lock(self):
-        self.run_as(self.session('old', 'w1:p1'))
-        self.held(self.session('fresh', 'w1:p2'), 'is still running')
-
-    def test_a_session_still_seen_keeps_its_lock(self):
-        self.run_as(self.session('old', 'w1:p1'))
-        self.end()
-        fresh = self.session('fresh', 'w1:p2')
-        self.observe(agent('w1:p7', 'old', 'owner', 'idle', self.root))
-        self.held(fresh, 'still open in pane w1:p7')
-        # A restored pane that is not a plain shell may still be the coordinator's.
-        self.observe(agent('w1:p1', 'other', 'owner', 'idle', self.root))
-        self.held(fresh, 'cannot identify every pane')
-        with patch.object(schedule._runtime, 'snapshot', return_value=None):
-            self.held(fresh, 'cannot identify every pane')
 
     def test_a_session_open_in_two_processes_has_one_coordinator(self):
         first = self.session('old', 'w1:p1')
@@ -172,6 +165,11 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
                 self.observe()
                 self.run_as(reopened, schedule.release, violation='schedule_owner')
                 self.observe(agent(pane, 'old', 'owner', 'working', self.root))
+                before = self.metadata.read_bytes()
+                with patch.object(schedule, '_persist', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                    self.run_as(reopened)
+                self.assertEqual(self.metadata.read_bytes(), before)
+                self.assertFalse(list(self.directory.glob(schedule.STAGING + '*')))
                 adopted = self.run_as(reopened)
                 self.assertEqual((adopted['pane'], adopted['process']),
                                  (pane, json.loads(reopened['SOFTWARE_FACTORY_OWNER_PROCESS'])))

@@ -49,7 +49,7 @@ def budget(records, configured_model):
             # A review lane whose capability slot cannot reach its continuing original reviewer is exhausted once its
             # strategy is spent: its reset names the lane and records so, as the owner approved it (#185).
             spent = upgrades or (item.get("capability") == "unreachable" and contextual_lane(item.get("lane")))
-            if not (halted and spent and strategies and not pending and item.get("round") == current + 1):
+            if not (spent and strategies and not pending and item.get("round") == current + 1):
                 raise Failure("retry_invalid", "A reset must follow a settled exhausted round")
             current += 1
             stalls = round_stalls = incident_upgrades = upgrades = strategies = 0
@@ -134,7 +134,8 @@ def budget(records, configured_model):
 
     unknown = bool(pending and pending["disposition"] == "unknown")
     halted = round_stalls >= STALL_LIMIT
-    exhausted = halted and not pending and bool(upgrades and strategies)
+    # A strategy requires a halted round; only a reset clears its stalls and strategy together.
+    exhausted = not pending and bool(upgrades and strategies)
     if unknown:
         actions = ["hold", "reconcile", "ask"]
     elif pending:

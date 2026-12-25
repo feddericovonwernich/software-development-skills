@@ -28,9 +28,6 @@ def fail(message):
 
 
 def safe_path(folder, path):
-    path = Path(path)
-    if not path.is_absolute():
-        path = folder / path
     if not path.is_relative_to(folder) or '..' in path.relative_to(folder).parts:
         fail('Path must be inside the project')
     current = folder

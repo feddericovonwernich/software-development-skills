@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { installReviewWorker, prepareReview, processScope, reviewDecision, reviewPrompt } from './continuation';
+import { installReviewWorker, prepareReview, processScope, reviewDecision, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
 import factory from '../index';
 import { ompHost } from '../omp/host';
@@ -15,7 +15,7 @@ const saved = { ...process.env };
 let cwd: string;
 afterEach(() => {
   context.disable(); trace.disable(); process.env = { ...saved };
-  rmSync(cwd, { recursive: true, force: true });
+  if (cwd) rmSync(cwd, { recursive: true, force: true });
 });
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -88,6 +88,30 @@ test('two corrections retain one verified session and isolate execution, audit, 
   writeFileSync(input, 'evidence');
   const { exporter, journal, fire } = worker();
   fire('session_start', {});
+  const target = { session, pane, name, workspace: 'w1' };
+  const acknowledgment = verifyReviewHost(first, target);
+  expect(acknowledgment).toMatchObject({ ...target, reservationDigest: first.digest, instance: { pid: process.pid } });
+  const hostPath = `${first.path}.host.json`;
+  const originalHost = readFileSync(hostPath);
+  for (const change of [{ reservationDigest: sha('another') }, { session: 'bad id' }, { pane: '' }, { name: 'other' }, { workspace: '' }]) {
+    writeFileSync(hostPath, JSON.stringify({ ...acknowledgment, ...change }));
+    expect(() => verifyReviewHost(first, target)).toThrow('acknowledgment');
+  }
+  writeFileSync(hostPath, originalHost);
+  for (const change of [{ session: 'other' }, { pane: 'w1:p2' }, { name: 'other' }, { workspace: 'w2' }]) {
+    expect(() => verifyReviewHost(first, { ...target, ...change })).toThrow('expected reservation');
+  }
+  const prompt = reviewPrompt(first.assignment);
+  const receiptPath = join(dirname(first.path), 'review-1.1.settled.json');
+  for (const path of [first.path, first.assignment.dispatch, receiptPath]) {
+    const bytes = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+    writeFileSync(path, `${bytes ?? ''} `);
+    expect(fire('input', { source: 'interactive', text: prompt })).toEqual([{ handled: true }]);
+    if (bytes === undefined) rmSync(path); else writeFileSync(path, bytes);
+  }
+  for (const change of [{ source: 'extension' }, { images: [{}] }, { text: `${prompt} extra` }]) {
+    expect(fire('input', { source: 'interactive', text: prompt, ...change })).toEqual([{ handled: true }]);
+  }
   let submitted = 0;
   const submit = async (assignment: typeof first.assignment) => {
     submitted++;
@@ -107,6 +131,10 @@ test('two corrections retain one verified session and isolate execution, audit, 
   const second = rounds[1]!;
   const decision = successor(first, second);
   const claim = async () => {};
+  for (const change of [{ preceding_reservation_digest: sha('stale') }, { host_start: '/other' }]) {
+    await expect(prepareReview(cwd, second, { ...decision, ...change }, async () => { throw new Error('unexpected claim'); }))
+      .rejects.toThrow('predecessor changed');
+  }
   const retained = `${first.assignment.verdict}.retained`;
   renameSync(first.assignment.verdict, retained);
   symlinkSync(retained, first.assignment.verdict);
@@ -116,9 +144,23 @@ test('two corrections retain one verified session and isolate execution, audit, 
   await expect(prepareReview(cwd, second, decision, async () => { throw new Error('reserve timeout'); }))
     .rejects.toThrow('reserve timeout');
   expect(submitted).toBe(1);
+  for (const path of [first.assignment.dispatch, second.audit_manifest, first.path]) {
+    const bytes = readFileSync(path);
+    await expect(prepareReview(cwd, second, decision, async () => writeFileSync(path, `${bytes} `)))
+      .rejects.toThrow(/differs from the reservation|predecessor reservation changed/);
+    writeFileSync(path, bytes);
+  }
+  const invalidated = `${first.path}.invalidated`;
+  writeFileSync(invalidated, '');
+  expect(() => verifyReviewHost(first, target)).toThrow('expected reservation');
+  await expect(prepareReview(cwd, second, decision, claim)).rejects.toThrow('session changed');
+  rmSync(invalidated);
   const continued = await prepareReview(cwd, second, decision, claim);
   expect(continued.assignment.host_start).toBe(first.path);
   expect(continued.assignment.review_pair_id).toBe(second.review_pair_id);
+  journal.push({ id: 'interloper', type: 'message', message: { role: 'user', content: 'unrelated turn' } });
+  expect(fire('input', { source: 'interactive', text: reviewPrompt(continued.assignment) })).toEqual([{ handled: true }]);
+  journal.pop();
   await submit(continued.assignment);
   const next = rounds[2]!;
   const resolved = successor(continued, next);
@@ -161,6 +203,41 @@ function assignment(root: string, n: number, name: string) {
   return { name, assignment_id: `review-${n}`, attempt: '1', gate: 'code', round: String(n), review_scope: 'ticket',
     review_pair_id: sha(`pair-${n}`), review_binding_id: sha(`binding-${n}`), dispatch, verdict: join(root, `verdict-${n}.md`) };
 }
+
+test('only complete, consistent CLI decisions may select a continuing or replacement reviewer', () => {
+  const name = 'reviewer_a', token = sha('token');
+  expect(reviewDecision({ action: 'start', name, token }, name).action).toBe('start');
+  const next = { action: 'continue', name, token, session, pane: 'w1:p1', host_start: '/start', restart_from: '/previous',
+    preceding_reservation_digest: sha('previous'), preceding_verdict_digest: sha('verdict'), host_digest: sha('host'),
+    settlement_digest: sha('settled'), session_file: '/session', harness: 'claude' };
+  expect(reviewDecision(next, name)).toMatchObject({ session_file: '/session', harness: 'claude' });
+  for (const change of [{ token: [token] }, { token: 'short' }, { host_start: undefined }, { restart_from: undefined },
+    { preceding_reservation_digest: 'short' }, { preceding_verdict_digest: 'short' }, { host_digest: 'short' },
+    { session: 123 }, { session: 'bad id' }, { unstarted: false }, { pane: 1 }, { pane: '' }, { harness: 1 },
+    { session_file: 'relative' }, { session_file: null }, { action: 'replace', restart_reason: 'other', restart_approval_digest: token },
+    { action: 'replace', restart_reason: 'owner_approved' }]) {
+    expect(() => reviewDecision({ ...next, ...change }, name)).toThrow('Incomplete');
+  }
+});
+
+test('an invalid assignment never consumes a claim, and an original appearing during the claim wins', async () => {
+  const root = fixture(), params = assignment(root, 1, 'reviewer_a');
+  const decision = { action: 'start', name: params.name, token: sha(params.dispatch) } as const;
+  let claims = 0;
+  const claim = async () => { claims++; };
+  const outside = join(cwd, 'outside');
+  writeFileSync(outside, 'unrelated');
+  for (const change of [{ name: 'Bad' }, { assignment_id: 'bad id' }, { attempt: '0' }, { round: '0' },
+    { review_pair_id: 'short' }, { review_binding_id: 'short' }, { dispatch: outside }, { verdict: outside }]) {
+    await expect(prepareReview(cwd, { ...params, ...change }, decision, claim)).rejects.toThrow(/canonical|Incomplete/);
+  }
+  expect(claims).toBe(0);
+  await expect(prepareReview(cwd, params, decision, async () => writeFileSync(params.verdict, 'original')))
+    .rejects.toThrow('already has an original');
+  await expect(prepareReview(cwd, params, decision, claim)).rejects.toThrow('already has an original');
+  expect(claims).toBe(0);
+  expect(readFileSync(params.verdict, 'utf8')).toBe('original');
+});
 
 test('failed claim leaves no hostless reservation blocking an unsubmitted review', async () => {
   const params = assignment(fixture(), 1, 'reviewer_a');
@@ -226,13 +303,16 @@ test('a retired unstarted reservation consumes its slot and rejects late host ev
   const resolved = { action: 'replace', name: next.name, token: sha(next.dispatch), unstarted: true,
     restart_from: first.path, host_start: first.path, preceding_reservation_digest: first.digest,
     restart_reason: 'retired', retirement_digest: sha('verified retirement') };
-  for (const conflict of [{ unstarted: undefined }, { session }, { settlement_digest: sha('turn') }, { action: 'continue' }]) {
+  for (const conflict of [{ unstarted: undefined }, { session }, { settlement_digest: sha('turn') }, { action: 'continue' },
+    { host_start: 'another' }, { host_digest: sha('host') }, { retirement_digest: 'short' }, { restart_approval_digest: sha('approval') },
+    { retirement_digest: undefined, preceding_verdict_digest: sha('invented'), restart_reason: 'pane_lost' }]) {
     expect(() => reviewDecision({ ...resolved, ...conflict }, next.name)).toThrow('Incomplete');
   }
   const decision = reviewDecision(resolved, next.name);
   const path = join(dirname(first.path), 'review-1.1.next.json');
   for (const conflict of [`${first.path}.host.json`, `${dispatch}.launch.host.json`, `${dispatch}.execution.active.json`,
-                          `${first.path}.not-submitted.json`, `${path}.host.json`]) {
+                          `${first.path}.not-submitted.json`, `${first.path}.invalidated`, `${path}.host.json`,
+                          `${path}.not-submitted.json`, `${path}.invalidated`]) {
     await expect(prepareReview(cwd, next, decision, async () => writeFileSync(conflict, '{}'))).rejects.toThrow('host');
     expect(existsSync(path)).toBe(false);
     rmSync(conflict);
@@ -272,6 +352,7 @@ test.each([true, false])('unpublished retirement permits only a new host, native
   expect(() => reviewDecision({ ...resolved, action: 'continue', pane: 'w1:p1' }, next.name)).toThrow('Incomplete');
   expect(() => reviewDecision({ ...resolved, restart_reason: 'pane_lost' }, next.name)).toThrow('Incomplete');
   expect(() => reviewDecision({ ...resolved, preceding_verdict_digest: sha('invented') }, next.name)).toThrow('Incomplete');
+  expect(() => reviewDecision({ ...resolved, settlement_digest: 'short' }, next.name)).toThrow('Incomplete');
   const decision = reviewDecision(resolved, next.name);
   const reserve = () => prepareReview(cwd, next, decision, async () => {});
   writeFileSync(retirement, 'changed');
@@ -339,7 +420,15 @@ test.each([true, false])('settlement deferred across publication continuation re
   const active = installReviewWorker(ompHost({ on: (event: string, cb: Function) => hooks.set(event, cb) } as unknown as Parameters<typeof factory>[0]),
     first.path, () => () => {}, (path, settle) => { expect(path).toBe(dispatch); finish = settle; });
   hooks.get('session_start')!({}, ctx);
-  hooks.get('input')!({ source: 'interactive', text: prompt }, ctx);
+  const input = { source: 'interactive', text: prompt };
+  const guarded = (context = ctx) => hooks.get('input')!(input, { ...context, ui: { notify() {} } });
+  expect(guarded({ ...ctx, isIdle: () => false })).toEqual({ handled: true });
+  expect(guarded()).toBeUndefined();
+  expect(guarded()).toEqual({ handled: true });
+  hooks.get('before_agent_start')!({ reason: 'resume', prompt }, ctx);
+  expect(active()).toBeUndefined();
+  hooks.get('before_agent_start')!({ reason: 'prompt', prompt: 'another prompt' }, ctx);
+  expect(active()).toBeUndefined();
   hooks.get('before_agent_start')!({ reason: 'prompt', prompt }, ctx);
   journal.push({ type: 'message', id: 'initial', message: { role: 'user', content: prompt } });
   hooks.get('agent_end')!({}, ctx);
@@ -350,11 +439,13 @@ test.each([true, false])('settlement deferred across publication continuation re
   else writeFileSync(verdict, 'continued verdict');
   finish!();
   expect(active()).toBeUndefined();
-  if (invalidated) expect(existsSync(path)).toBe(false);
-  else expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ turn: 'initial', verdictDigest: sha('continued verdict') });
+  if (invalidated) {
+    expect(existsSync(`${first.path}.invalidated`)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  } else expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ turn: 'initial', verdictDigest: sha('continued verdict') });
 });
 
-test.each([false, true])('fresh review telemetry marks only terminal settlement, not shutdown (settled: %s)', settled => {
+test('shutdown before terminal agent end closes the fresh review span without settlement', () => {
   fixture();
   delete process.env.SOFTWARE_FACTORY_REVIEW_START;
   Object.assign(process.env, { SOFTWARE_FACTORY_WORKER_NAME: 'reviewer_b', SOFTWARE_FACTORY_REVIEW_MODE: 'fresh',
@@ -365,14 +456,10 @@ test.each([false, true])('fresh review telemetry marks only terminal settlement,
   fire('agent_end', { awaitingAsyncWork: true });
   const spans = () => exporter.getFinishedSpans().filter(span => span.name === 'factory.assignment');
   expect(spans()).toHaveLength(0);
-  if (settled) {
-    fire('agent_end', {});
-    expect(spans()).toHaveLength(1);
-  }
   fire('session_shutdown', {});
   expect(spans()).toHaveLength(1);
   const attributes = spans()[0]!.attributes;
-  expect(attributes['software_factory.assignment_settled']).toBe(settled ? true : undefined);
+  expect(attributes['software_factory.assignment_settled']).toBeUndefined();
   expect(attributes['software_factory.preceding_assignment_id']).toBeUndefined();
 });
 

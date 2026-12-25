@@ -31,27 +31,28 @@ class ExecutionTest(ModelTest):
                          ('reserved', 'w1', UUID, '/w'))
         ticket = model.execution_binding('/d.md', {**DISPATCH_FIELDS, 'orchestrator': 'w1'}, SHA, CLAIM, 'b' * 64, None)
         self.assertEqual((ticket['role'], ticket['scope']), ('ticket_orchestrator', 'ticket'))
-        for changed in ({'generation': 2}, {'name': 'w2'}, {'execution_id': UUID.upper()}):
+        for changed in ({'generation': 2}, {'generation': True}, {'name': 'w2'}, {'execution_id': UUID.upper()},
+                        {'execution_id': 1}):
             with self.subTest(changed=changed), self.refused('execution_invalid'):
                 model.execution_binding('/d.md', DISPATCH_FIELDS, SHA, {**CLAIM, **changed}, 'b' * 64, '/w')
 
     def test_launch_protocol(self):
         self.assertTrue(model.legacy_launch({}, {'dispatch': '/d.md'}))
         self.assertFalse(model.legacy_launch({'reserved': '/r'}, CLAIM))
-        with self.refused('execution_invalid'):
-            model.legacy_launch({}, {'generation': 1})
-        with self.refused('execution_invalid'):
-            model.legacy_launch({'reserved': '/r'}, {'generation': 1})
+        for events, claim in (({}, {'generation': 1}), ({'reserved': '/r'}, {'generation': 1}), ({'active': '/a'}, CLAIM)):
+            with self.subTest(events=events), self.refused('execution_invalid'):
+                model.legacy_launch(events, claim)
 
     def test_closing_events(self):
         model.check_closing_event('released', 'active', {'outcome_sha256': SHA})
-        with self.refused('execution_invalid', 'Release'):
-            model.check_closing_event('released', 'reserved', {'outcome_sha256': SHA})
         model.check_closing_event('retired', 'active', {'reason': 'lost'})
-        with self.refused('execution_invalid', 'retirement'):
-            model.check_closing_event('retired', 'released', {'reason': 'lost'})
-        with self.refused('execution_invalid', 'retirement'):
-            model.check_closing_event('retired', 'active', {'reason': ' '})
+        for name, state, event, message in (('released', 'reserved', {'outcome_sha256': SHA}, 'Release'),
+                                            ('released', 'active', {}, 'Release'),
+                                            ('retired', 'released', {'reason': 'lost'}, 'retirement'),
+                                            ('retired', 'active', {'reason': ' '}, 'retirement'),
+                                            ('retired', 'active', {'reason': None}, 'retirement')):
+            with self.subTest(name=name, state=state, event=event), self.refused('execution_invalid', message):
+                model.check_closing_event(name, state, event)
         self.assertTrue(all(model.execution_closed(s) for s in ('legacy', 'released', 'retired')))
         self.assertFalse(any(model.execution_closed(s) for s in ('reserved', 'active', 'uncertain')))
 
@@ -61,11 +62,13 @@ class ExecutionTest(ModelTest):
         for args in (('/e.md', UUID, '1'), ('/d.md', 'x', '1'), ('/d.md', UUID, '2')):
             with self.subTest(args=args), self.refused('execution_stale'):
                 model.require_execution(info, *args)
+        with self.refused('execution_stale'):
+            model.require_execution({'dispatch': '/d.md', 'state': 'legacy'}, '/d.md', None, 'None')
         model.require_execution_environment(info, {'SOFTWARE_FACTORY_RUN_ID': 'u', 'SOFTWARE_FACTORY_ATTEMPT': ''})
         with self.refused('execution_stale', 'writer'):
             model.require_execution_environment(info, {'SOFTWARE_FACTORY_WORKER_NAME': 'w2'})
         model.require_slot([{'a': 1, 'b': 2}], {'a': 1})
-        for entries in ([], [{'a': 1}, {'a': 1}], [{'a': 2}]):
+        for entries in ([], [{'a': 1}, {'a': 1}], [{'a': 2}], ['a']):
             with self.subTest(entries=entries), self.refused('execution_stale'):
                 model.require_slot(entries, {'a': 1})
         self.assertTrue(model.unmanaged_legacy({'state': 'legacy'}, False))

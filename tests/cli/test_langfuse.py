@@ -1,5 +1,6 @@
 """This machine's Langfuse: its credentials, its projects and the factories' networks (src/bin/software-factory-langfuse)."""
 import base64
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,17 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import OpenerDirector
 
 import yaml
 
-from support import ROOT
+from support import ROOT, factory_process
+from support.cli import FACTORY
+from support.ticket import refuses
+
+from factorylib import runtime
 
 # Docker with a Langfuse whose initialization creates the keys of the web service's environment after `delay` questions.
 DOCKER = f'''#!{sys.executable}
@@ -105,8 +113,9 @@ class LangfuseTest(unittest.TestCase):
     def keys(telemetry):
         return base64.b64decode(re.search('Basic%20([^,]+),', telemetry)[1]).decode().split(':')
 
-    def test_the_first_start_creates_private_credentials_and_later_ones_keep_them(self):
-        self.assertEqual(self.run_program(), '')
+    def test_first_start_ignores_inherited_keys_and_later_starts_keep_the_private_credentials(self):
+        self.assertEqual(self.run_program(LANGFUSE_INIT_PROJECT_ID='other', LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pk-lf-other'), '')
+        self.assertEqual([project for project, _ in self.docker()['pending'].values()], ['software-factory'])
         files = [self.state / name for name in ('langfuse.env', 'telemetry.env')]
         before = [path.read_bytes() for path in files]
         self.assertEqual([path.stat().st_mode & 0o777 for path in files], [0o600] * 2)
@@ -114,6 +123,51 @@ class LangfuseTest(unittest.TestCase):
         self.assertIn(f'LANGFUSE_INIT_PROJECT_PUBLIC_KEY={public}\nLANGFUSE_INIT_PROJECT_SECRET_KEY={secret}\n', before[0].decode())
         self.run_program()
         self.assertEqual([path.read_bytes() for path in files], before)
+        self.check_observations()
+
+    def check_observations(self):
+        # Use the credentials just issued, with the HTTP boundary replaced by two pages.
+        metadata = {'resourceAttributes.langfuse.trace.metadata.factory_run_id': 'run'}
+        def page(identifier, cursor):
+            row = dict(id=identifier, startTime='2026-01-01T00:00:00Z', metadata=metadata)
+            return BytesIO(json.dumps(dict(data=[row], meta=dict(cursor=cursor))).encode())
+
+        with patch.dict(os.environ, self.environment()), patch.object(
+                OpenerDirector, 'open', side_effect=[page('b', 'next'), page('a', None)]) as request:
+            pages = list(runtime.observation_pages(since='2026-01-01T00:00:00Z'))
+            self.assertEqual([p['request_cursor'] for p in pages], [None, 'next'])
+            query = parse_qs(urlsplit(request.call_args.args[0].full_url).query)
+            self.assertEqual(query['cursor'], ['next'])
+            self.assertEqual(query['limit'], ['100'])
+            self.assertEqual(query['fromStartTime'], ['2026-01-01T00:00:00Z'])
+        for invalid in ([], dict(data={}, meta={}), dict(data=[], meta=None)):
+            with patch.dict(os.environ, self.environment()), patch.object(
+                    OpenerDirector, 'open', return_value=BytesIO(json.dumps(invalid).encode())):
+                refuses(self, 'telemetry_access', list, runtime.observation_pages())
+        for cursor in ('next', '', 1):
+            with patch.dict(os.environ, self.environment()), patch.object(
+                    OpenerDirector, 'open', side_effect=[page('b', 'next'), page('a', cursor)]):
+                refuses(self, 'telemetry_access', list, runtime.observation_pages())
+        export = self.home / 'pages.jsonl'
+        refuses(self, 'telemetry_pages', list, runtime.exported_pages(export))
+        export.write_text(''.join(json.dumps(p) + '\n' for p in pages))
+        result = factory_process.run([FACTORY, 'telemetry', 'summary', '--run', 'run', '--pages', export],
+                                     capture_output=True, check=True)
+        self.assertEqual([row['id'] for row in json.loads(result.stdout)['data']['timeline']], ['a', 'b'])
+        with export.open('a') as stream:
+            stream.write(json.dumps(dict(data=[], meta={}, request_cursor=None)) + '\n')
+        result = factory_process.run([FACTORY, 'telemetry', 'summary', '--run', 'run', '--pages', export],
+                                     capture_output=True)
+        self.assertEqual(json.loads(result.stdout)['violations'][0]['code'], 'telemetry_pages')
+        for tool, code, call, value in (('jq', 'telemetry_projection', runtime.project_page, pages[0]),
+                                        ('bun', 'telemetry_report', runtime.review_report, pages)):
+            with patch.dict(os.environ, PATH=str(self.home)):
+                program = self.home / tool
+                for exit_code in (None, 1, 0):
+                    if exit_code is not None:
+                        program.write_text(f'#!/bin/sh\necho "not JSON"\nexit {exit_code}\n')
+                        program.chmod(0o700)
+                    refuses(self, code, call, value, self.home / 'report.ts')
 
     def test_it_waits_until_langfuse_has_created_its_tables_and_keys(self):
         # A pilot factory asked at once: the tables did not exist, and its own initialization collided with this one.
@@ -204,10 +258,6 @@ class LangfuseTest(unittest.TestCase):
         self.docker(occupied='theirs')
         self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='the name is already in use'), '')
         self.assertFalse([call for call in self.docker()['calls'] if call[0] == 'rm'])
-
-    def test_the_caller_s_environment_names_no_project(self):
-        self.run_program(LANGFUSE_INIT_PROJECT_ID='other', LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pk-lf-other')
-        self.assertEqual([project for project, _ in self.docker()['pending'].values()], ['software-factory'])
 
     def test_names_that_could_leave_a_query_or_an_option_are_refused(self):
         for args in (('issue', "x'; drop", 'X'), ('issue', 'x', '$(id)'), ('issue', 'x'), ('other',)):

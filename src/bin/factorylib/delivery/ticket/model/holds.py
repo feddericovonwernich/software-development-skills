@@ -57,7 +57,7 @@ def hold_evidence_path(relative, digest):
     if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Failure("invalid_digest", "Digest must be a lowercase SHA-256")
     parts = relative.split("/")
-    if (relative.startswith("/") or not relative or any(part in ("", ".", "..") for part in parts)
+    if (any(part in ("", ".", "..") for part in parts)
             or "evidence" not in parts[:-1] or parts[0] == "holds"):
         raise Failure("invalid_path", "Resolution requires independent retained evidence under an evidence directory")
     return relative

@@ -1,4 +1,6 @@
 """Which text of an intake its owner confirms, and whether they did (ADR-046): Planning's rules, asked with plain values."""
+import hashlib
+import json
 import re
 import sys
 import unittest
@@ -6,12 +8,13 @@ import unittest
 from support import ROOT
 from support.cli import FACTORY
 from support.ticket import refuses
-from support.vault import INTAKE
+from support.vault import CONFIRMATION, INTAKE
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.planning import intake_text, misplaced, start_answer
+from factorylib.planning import (
+    confirmed_intake, intake_text, intake_violations, misplaced, parse_confirmation_event, replay_owner, scope_violations, start_answer,
+)
 from factorylib.planning.model import confirmation as rules
-from factorylib.planning.model import scope_violations
 
 APPROVAL = dict(session='s', call='1', result='1')
 PROJECT = dict(projectKey='DEM')
@@ -30,7 +33,7 @@ class ConfirmedTextTest(unittest.TestCase):
         for change in (
                 ('status: Confirmed', 'status: Draft'), ('version: 1.1', 'version: 2'), ('source: planning chat', 'source: a call'),
                 ('source: planning chat', 'source: a call\nupdated: 2026-12-01\nfactoryBuild: sha256:1\nfactorySourceRevision: abc'),
-                ('Request Intake ID: DEM-R-001', 'Request Intake ID: DEM-R-009'), ('Project Note: [[tickets-system/demo/project]]\n', ''),
+                ('Request Intake ID: DEM-R-001', 'Request Intake ID: DEM-R-009'), ('Project Note: [[tickets-system/demo/project]]', 'Project Note:'), ('Project Note: [[tickets-system/demo/project]]\n', ''),
                 ('Interpretation status: Confirmed', 'Interpretation status: Unconfirmed'), ('decision: Ready', 'decision: Not Ready'),
                 ('Interpretation status: Confirmed', 'Interpretation status: Unconfirmed | Confirmed'),
                 ('Confirmation method: User explicit confirmation', 'Confirmation method:'), ('decomposition): DEM-T-001', 'decomposition): DEM-T-004'),
@@ -51,7 +54,8 @@ class ConfirmedTextTest(unittest.TestCase):
                 ('even when zero', 'or hide it'), ('- Local run records are readable.', '- None'), ('Ambiguities:\n- None', 'Ambiguities:\n- Colour?'),
                 ('Private local sandbox', 'Production'), ('Request Intake ID: DEM-R-001', 'Request Intake ID: DEM-R-001\nBudget: none'),
                 ('Readiness for Decomposition:', 'Security:\n- Send every run to a server.\n\nReadiness for Decomposition:'),
-                ('source: planning chat', 'source: planning chat\nscope: everything'), ('source: planning chat', 'source: planning chat\n# also receipts')):
+                ('source: planning chat', 'source: planning chat\nscope: everything'), ('source: planning chat', 'source: planning chat\n# also receipts'),
+                ('entity: request-intake', 'scope: everything\nentity: request-intake'), ('Request Intake ID', '- Everything\nRequest Intake ID')):
             changed = text(change)
             self.assertNotEqual(changed, same, change)
         self.assertIn('also receipts', text(('source: planning chat', 'source: planning chat # also receipts')))
@@ -70,6 +74,8 @@ class ConfirmedTextTest(unittest.TestCase):
         self.assertIn('scope: ñandú 🧾', extra('scope: ñandú 🧾\nupdated: 2026-12-01'))  # Positions count characters, not bytes.
         self.assertEqual(extra('scope: ñandú 🧾\nupdated: 2026-12-01'), extra('scope: ñandú 🧾\nupdated: 2026-12-02'))
         self.assertEqual(text(('tags: [tickets-system, intake]', 'tags:\n- tickets-system\n  - intake')), text())
+        self.assertNotIn('entity:', text())
+        self.assertIn('The frontmatter would count', misplaced(b'---\n{entity: request-intake, scope: all}\n---\nTitle: All\n'))
 
     def test_a_list_is_the_factorys_only_where_the_template_has_it(self):
         atom = '- Show the local run count to operators even when zero.\n'
@@ -79,6 +85,8 @@ class ConfirmedTextTest(unittest.TestCase):
                 self.assertIn('Send receipts', text((atom, f'{atom}\n{label}:\n- Send receipts\n')))
         for title in ('Notes from the call:\n', '# Notes export\n'):  # No section of the template.
             self.assertNotIn('planning chat 17', text(('Conversation Context:', f'{title}\nConversation Context:')))
+        self.assertNotIn('DEM-R-001', text(('Request Intake ID', '# Run summary\n\nRequest Intake ID')))  # Nor is the note's title one,
+        self.assertNotIn('Interpretation status', text(('- Interpretation status', '1. Decided:\n- Interpretation status')))  # or an item.
         moved = INTAKE.replace('Conversation Context:\n- Source channel/session: planning chat 17\n- Participants: Sam and Jo\n- Date window: 2026-10-01\n\n', '')
         self.assertEqual(text(note=moved), text())  # One that is missing changes nothing for the others.
 
@@ -86,6 +94,7 @@ class ConfirmedTextTest(unittest.TestCase):
         for change, shown in (
                 (('Traceability Plan:\n', 'Traceability Plan: also build receipts\n'), 'also build receipts'),
                 (('Open Questions', 'Conversation Context:\n- Also build receipts\n\nOpen Questions'), 'Also build receipts'),  # The second one.
+                (('Conversation Evidence', 'Conversation Context:\n- Also build receipts\n\nConversation Evidence'), 'Also build receipts'),
                 (('Traceability Plan:\n', 'Traceability Plan:\n- A link\n\nAlso build receipts\n'), 'Also build receipts'),  # After the list.
                 (('Interpretation status: Confirmed', 'Interpretation status: Confirmed, with receipts'), 'with receipts'),
                 (('Project Note: [[tickets-system/demo/project]]', 'Project Note: [[also build receipts]]'), 'also build receipts'),
@@ -120,13 +129,13 @@ class ConfirmedTextTest(unittest.TestCase):
 
 
 class ScopeTest(unittest.TestCase):
-    def lacking(self, *changes):
+    def lacking(self, *changes, source='chat'):
         note = INTAKE
         for old, new in changes:
             self.assertIn(old, note)
             note = note.replace(old, new, 1)
         body = note.split('---\n', 2)[2]
-        meta = dict(entity='request-intake', projectKey='DEM', source='chat')
+        meta = dict(entity='request-intake', projectKey='DEM', source=source)
         return [item['message'] for item in scope_violations(
             'DEM-R-001', meta, body, PROJECT, 'demo', intake_text(note.encode()), misplaced(note.encode()))]
 
@@ -135,20 +144,23 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(self.lacking(('status: Confirmed', 'status: Draft'), ('Interpretation status: Confirmed', 'Interpretation status: Unconfirmed'),
                                       ('Ready\n', 'Not Ready\n'), ('Confirmation method: User explicit confirmation', 'Confirmation method:'),
                                       ('  - Show run summary as one independent change.\n', ''), ('decomposition): DEM-T-001', 'decomposition):')), [])
+        # Naming one of the factory's lists in an item is not writing that list.
+        self.assertEqual(self.lacking(('- Scope excluded', '- Decomposition Proposal: later\n- Scope excluded')), [])
 
     def test_the_scope_has_to_be_in_the_text_the_owner_reads(self):
         for change, named in (
                 (('- Scope included: Local summary\n', ''), 'Scope included'), (('Title: Show run summary', 'Title:'), 'Title'),
+                (('Conversation Evidence:', 'What they said:'), 'Conversation Evidence'),
                 (('- Steps or command to replay: Open Summary with an empty local run directory.\n', ''), 'Steps or command'),
                 (('Project Note: [[tickets-system/demo/project]]', 'Project Note: [[tickets-system/other/project]]'), 'Project Note')):
             self.assertTrue(any(named in message for message in self.lacking(change)), named)
+        self.assertEqual(self.lacking(source=''), ['Source is required'])
         proof = '- Confirming phrase/event: "Yes, show me the local run summary and empty state."'
         late = self.lacking(('Confirmation Evidence (required when', 'Evidence (required when'),
                             ('Requirement Atoms (draft):', f'Confirmation Evidence:\n{proof}\n\nRequirement Atoms (draft):'))
         self.assertTrue(any('Confirmation Evidence would count' in message for message in late))
         hidden = self.lacking(('- Scope included: Local summary\n', ''), ('- Confirming phrase/event', '- Scope included: Everything\n- Confirming phrase/event'))
         self.assertTrue(any('Scope included is required in the text' in message for message in hidden))
-
 
     def test_no_list_of_the_factory_hides_a_line_among_the_scope(self):
         hidden = '  - Also transmit the operator name.\n'
@@ -178,6 +190,48 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(any(f'Decomposition Proposal would count because of the line "{phrase}"' in message for message in late))
 
 
+class ConfirmedIntakeTest(unittest.TestCase):
+    def violations(self, *changes, identifier='DEM-R-001', require_demo=True, **meta):
+        body = INTAKE.split('---\n', 2)[2]
+        for old, new in changes:
+            self.assertIn(old, body)
+            body = body.replace(old, new, 1)
+        meta = {**dict(entity='request-intake', projectKey='DEM', source='chat', status='Confirmed'), **meta}
+        return [item['message'] for item in intake_violations(identifier, meta, body, PROJECT, 'demo', require_demo)]
+
+    def test_each_part_an_intake_misses_keeps_it_from_its_breakdown(self):
+        answers = '- Question asked: Show counts?\n- User answer: Yes\n- Confirmed interpretation: Show them'
+        unowned = ('decomposition): DEM-T-001', 'decomposition):')
+        for complete in (self.violations(), self.violations((CONFIRMATION, answers)), self.violations(unowned, require_demo=False)):
+            self.assertEqual(complete, [])
+        for found, message in (
+                (self.violations(identifier='OTH-R-001'), 'Intake ID must belong to this project'),
+                (self.violations(projectKey='OTH'), 'Intake projectKey must match project'),
+                (self.violations(entity='ticket'), 'Expected request-intake entity'),
+                (self.violations(('demo/project', 'other/project')), 'Project Note must identify this project'),
+                (self.violations(status='Draft'), 'Intake frontmatter status must be Confirmed'),
+                (self.violations(('Interpretation status: Confirmed', 'Interpretation status:')), 'Interpretation must be confirmed'),
+                (self.violations(('decision: Ready', 'decision: Not Ready')), 'Decomposition must be Ready'),
+                (self.violations((CONFIRMATION, answers.replace('Yes', ''))), 'Explicit confirmation evidence is required'),
+                (self.violations(source=None), 'Source is required'), (self.violations(('Owner: Sam', 'Owner:')), 'Owner is required'),
+                (self.violations(('Traceability Plan:', 'Links:')), 'Traceability Plan is required'),
+                (self.violations(unowned), f'Demo contract: {rules.REPLAY_OWNER} is required')):
+            self.assertEqual(found, [message])
+        self.assertEqual(replay_owner(INTAKE), 'DEM-T-001')
+        keyless = [item['message'] for item in intake_violations('DEM-R-001', {}, '', {}, 'demo')]  # A project note without its key.
+        self.assertEqual(keyless[0], 'Intake ID must belong to this project')
+        self.assertIn(f'Demo contract: {rules.REPLAY_OWNER} is required', keyless)
+
+    def test_an_intake_that_says_it_is_confirmed_in_either_place_counts(self):
+        draft = INTAKE.replace('status: Confirmed', 'status: Draft', 1)
+        for note, confirmed in ((INTAKE, True), (draft, True), (draft.replace('status: Confirmed', 'status: Unconfirmed'), False),
+                                (INTAKE.replace('Interpretation status: Confirmed', ''), True),
+                                (INTAKE.replace('entity: request-intake', 'entity: ticket'), False),
+                                ('---\nentity: request-intake\n', True), ('---\nentity: ticket\n', False)):  # Unreadable: no end.
+            self.assertEqual(confirmed_intake(note.encode()), confirmed, note)
+        self.assertFalse(confirmed_intake(None))
+
+
 class AnswerTest(unittest.TestCase):
     def confirmed(self, *rows):
         events = []
@@ -195,16 +249,19 @@ class AnswerTest(unittest.TestCase):
             found = rules.confirmation_answer(self.confirmed(*events), 'demo', 'A', 'new')
             self.assertEqual(found['answer'], answer, events)
             self.assertEqual('intake confirm-request demo A' in found['next'], answer != 'confirmed')
+            self.assertEqual(found['sha256'], hashlib.sha256(b'new').hexdigest())
 
     def test_a_damaged_event_confirms_nothing(self):
         event, = self.confirmed(('A', 'x'))
-        self.assertEqual(rules.check_confirmation_event(event, 1), event)
+        self.assertEqual(parse_confirmation_event(json.dumps(event), 1), event)
         withdrawal = rules.unconfirmation_event(2, 'A', 'No')
         self.assertEqual(rules.check_confirmation_event(withdrawal, 2), withdrawal)
         for damaged, number in ((event, 2), (dict(event, approvals=[]), 1), (dict(event, approvals=[{}]), 1), (dict(event, run=1), 1),
                                 (dict(event, approvals=[dict(APPROVAL, call='')]), 1), (dict(event, intakes=event['intakes'] * 2), 1),
                                 (dict(event, intakes=[]), 1), (dict(event, kind='other'), 1),
-                                (dict(event, intakes=[dict(id='A', title='')]), 1), (dict(withdrawal, reason=''), 2), (None, 1)):
+                                (dict(event, intakes=[dict(id='A', title='')]), 1), (dict(event, intakes=[dict(id='A', title=5, text='x')]), 1),
+                                (dict(event, schema=2), 1), (dict(withdrawal, reason=''), 2), (withdrawal, 3),
+                                (dict(withdrawal, kind='other'), 2), (None, 1)):
             refuses(self, 'invalid_confirmations', rules.check_confirmation_event, damaged, number)
         refuses(self, 'invalid_reason', rules.unconfirmation_event, 1, 'A', ' ')
 
@@ -218,6 +275,9 @@ class AnswerTest(unittest.TestCase):
                 (dict(event, approvals=[APPROVAL, dict(APPROVAL, call=17)]), request, 'demo'), (dict(event, sequence=3), request, 'demo'), (dict(event, run='q'), request, 'demo'), (event, request, 'other'),
                 (event, None, 'demo'), (event, dict(request, intakes=[]), 'demo')):
             self.assertFalse(rules.answered(changed, asked, slug))
+        rules.require_same_scope(request, dict(ledger=0, session='s'))
+        stale = refuses(self, 'confirmation_stale', rules.require_same_scope, request, dict(ledger=1, session='s'))
+        self.assertIn('The ledger changed', str(stale))
 
     def test_starting_a_ticket_needs_the_permission_and_the_confirmed_text(self):
         intake = dict(id='A', sha256='now')
@@ -234,6 +294,7 @@ class AnswerTest(unittest.TestCase):
             got = start_answer(found, other, granted, intake, confirmed)
             self.assertEqual((got['answer'], got['scope']), (answer, scope), (granted, confirmed))
         self.assertEqual(start_answer(project, project, None, intake, no)['next'], 'Confirm')
+        self.assertIn('is not the one the owner allowed', start_answer(ticket, ask, dict(id='B'), intake, yes)['reason'])
 
 
 class PagesTest(unittest.TestCase):
@@ -248,18 +309,23 @@ class PagesTest(unittest.TestCase):
         self.assertTrue(all(len(page) <= 1900 for page in pages))
         self.assertIn(f'page 2 of {len(pages)}', pages[1])
         self.assertEqual(sum(page.count('The same line of the scope.') for page in pages), 400)
+        ask, = rules.confirmation_asks('Scope', 'demo', 'a' * 64, plain=True, limit=1900, changes={})
+        self.assertIs(ask['questions'][0]['multiSelect'], False)
         one, = rules.confirmation_asks('Scope <b> & "quotes"', 'demo', 'b' * 64, plain=False, limit=16000, changes={})
         self.assertIn('Scope &lt;b&gt; &amp; "quotes"', one['html'])
         self.assertIn('page 1 of 1', one['html'])
         self.assertEqual(len(rules.confirmation_asks('x\n' * 9000, 'demo', 'b' * 64, plain=False, limit=16000, changes={})), 2)
 
     def test_a_line_longer_than_a_page_is_cut_and_loses_nothing(self):
-        for line in ('word ' * 900 + 'end', 'x' * 5000, 'ñ\U0001f600' * 1500, 'x' * 280 + '   ' + 'y' * 400, 'a   b' * 200):
+        for line in ('word ' * 900 + 'end', 'x' * 5000, 'ñ\U0001f600' * 1500, '\U0001f600' * 900, 'x' * 700 + '\nend', 'x' * 280 + '   ' + 'y' * 400, 'a   b' * 200):
             pages = rules.paged(line, 300)
             self.assertTrue(all(len(page.encode('utf-16-le')) // 2 <= 300 for page in pages))
             joined = ''.join(page.removeprefix(rules.RESUMED).removesuffix(rules.CUT) for page in pages)
             self.assertEqual(joined, line)
             self.assertTrue(all(page.endswith(rules.CUT) for page in pages[:-1]) and all(page.startswith(rules.RESUMED) for page in pages[1:]))
+        lines = '\n'.join(f'Line {number:03} of the scope' for number in range(99))
+        self.assertEqual('\n'.join(rules.paged(lines, 300)), lines)
+        self.assertEqual(rules.paged('x' * 300, 300), ['x' * 300])
 
     def forms(self, before, now, *, limit=16000, plain=False):
         events = [rules.confirmation_event(dict(run='r', intakes=[
@@ -318,6 +384,11 @@ class PagesTest(unittest.TestCase):
         longest = rules._notice({'I' * 72: [('-', '', 'a'), ('+', '', '  a'), *[('+', '', '')] * 9000]}, 100)
         self.assertLessEqual(rules._rows(longest), rules.NOTICE_ROWS)
 
+    def test_a_notice_is_counted_in_rows_of_72_columns(self):
+        for line, rows in (('', 1), ('a' * 72, 1), ('a' * 73, 2), ('a' * 145, 3), (f'{"a" * 10} {"b" * 61}', 1), (f'{"a" * 10} {"b" * 62}', 2),
+                           (f'a b {"c" * 68}', 1), ('中' * 36, 1), ('中' * 37, 2)):
+            self.assertEqual(rules._rows(line), rows, line)
+
     def test_a_notice_on_several_pages_does_not_say_which_one_holds_the_change(self):
         for before, now in (({'A': 'x\n'}, {'A': 'y\n' * 900}), ({'B': 'x\n' * 9}, {'A': 'new\n' * 240, 'B': 'y\n' * 9})):
             pages = self.above(before, now, limit=1000)
@@ -327,7 +398,7 @@ class PagesTest(unittest.TestCase):
                 self.assertNotIn('above', page)
 
     def test_a_request_takes_what_fits_and_names_the_rest(self):
-        rows = [dict(id=name, text='x' * size) for name, size in (('A', 90), ('B', 5), ('C', 10), ('D', 1))]
+        rows = [dict(id=name, text='x' * size) for name, size in (('A', 90), ('B', 10), ('C', 10), ('D', 1))]
         self.assertEqual([[row['id'] for row in rules.fitting(rows, 100)[0]], rules.fitting(rows, 100)[1]], [['A', 'B'], ['C', 'D']])
         self.assertEqual(rules.fitting(rows[:1], 10)[1], [])  # One alone always goes, in as many pages as it takes.
 
