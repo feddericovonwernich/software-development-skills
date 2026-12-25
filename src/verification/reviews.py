@@ -144,6 +144,17 @@ def left_open(reviews):
     return {name: entry for name, entry in said.items() if entry['state'] in _OPEN}
 
 
+def _content(review):
+    """The product that a review judged: its tests, its files, or its commit."""
+    inputs = json.loads(Path(review['manifest']).read_bytes())
+    bound = {item['path']: item['sha256'] for item in inputs['artifact']}
+    if review['gate'] == 'tests':
+        return bound.get(inputs.get('technical_artifact')) or [*bound.values()]
+    if 'snapshot' not in inputs:
+        return inputs.get('revision')
+    return {name: entry and [entry['mode'], bound[entry['artifact']]] for name, entry in inputs['snapshot'].items()}
+
+
 def looked(brief, closure, root):
     """What a closed ticket leaves behind as its last look states it: {id: item}, or None where its reviews left nothing or it
     closes item by item. brief: the ticket's; closure: its manifest; root: its delivery folder."""
@@ -158,8 +169,15 @@ def looked(brief, closure, root):
     item = _latest(review).get(CHECKER)
     if review['gate'] != 'last-look' or item is None or item.get('outcome_sha256') != bound['sha256'] or not _published(item):
         raise ValueError('The closure binds no accepted last look')
-    if any(brief['rounds'].index(entry['path']) > brief['rounds'].index(bound['round']) for entry in closure['rounds']):
-        raise ValueError('Work was reviewed after the last look')
+    before = rounds[:brief['rounds'].index(bound['round'])]
+    for entry in closure['rounds']:
+        approved = note(entry['path'])
+        decision = approved['gate'], approved['scope']
+        if entry['path'] in brief['rounds'][:len(before)] or decision[0] == 'architecture' or decision == ('tests', 'plan'):
+            continue
+        seen = [_content(old) for old in before if (old['gate'], old['scope']) == decision and old.get('manifest')]
+        if not seen or seen[-1] != _content(approved):
+            raise ValueError('Other work was approved after the last look')
     others = {row['writer'] for other in rounds if other['gate'] != 'last-look' for row in other['assignments']}
     ruled = _original(review, item)
     items = {entry['id']: entry for entry in ruled['items']}
@@ -174,8 +192,10 @@ def looked(brief, closure, root):
     return stays
 
 
-def unended(stays, root):
-    """The items of a last look that no issue, ticket or word of the owner has ended yet."""
-    ended = {event['item'] for event in _events(root, 'leftovers') if event['kind'] in ('issue', 'ticket')}
-    said = {event['item']: event['goes'] for event in _events(root, 'owner-answers') if event['kind'] == 'leftover'}
+def unended(stays, ruling, root):
+    """The items of a last look that no issue, ticket or word of the owner has ended yet. ruling: that look's digest, since an
+    end or an answer about an earlier ruling ends nothing now."""
+    ended = {event['item'] for event in _events(root, 'leftovers') if event['kind'] in ('issue', 'ticket') and event['ruling'] == ruling}
+    said = {event['item']: event['goes'] for event in _events(root, 'owner-answers')
+            if event['kind'] == 'leftover' and event['ruling'] == ruling}
     return [name for name in stays if name not in ended and said.get(name) in (None, 'issue', 'fix')]

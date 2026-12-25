@@ -120,17 +120,33 @@ class LeftoversTest(LookFixture):
         with self.claimed(self.link):
             stays = reviews.looked(brief, closure, root)
             self.assertEqual({name: entry['state'] for name, entry in stays.items()}, dict(T1='LATER', T2='GAP'))
-            self.assertEqual(reviews.unended(stays, root), ['T1', 'T2'])
+            look = closure['last_look']['sha256']
+            self.assertEqual(reviews.unended(stays, look, root), ['T1', 'T2'])
             with self.assertRaisesRegex(ValueError, 'without a last look'):
                 reviews.looked(brief, dict(closure, last_look=None), root)
             with self.assertRaisesRegex(ValueError, 'no accepted last look'):
                 reviews.looked(brief, dict(closure, last_look=dict(closure['last_look'], sha256='0' * 64)), root)
-            with self.assertRaisesRegex(ValueError, 'after the last look'):
-                reviews.looked(dict(brief, rounds=brief['rounds'][::-1]), closure, root)
+            # A decision that was approved again after the look must have judged the same content.
+            code, last = Path(self.rounds[1]), brief['rounds']
+            again = code.with_name('again.md')
+            for revision, same in ((None, True), ('0' * 40, False)):
+                manifest = json.loads(Path(delivery.note(code)['manifest']).read_bytes())
+                copy = root / f'again-{same}.json'
+                copy.write_text(json.dumps(dict(manifest, revision=revision or manifest['revision'])))
+                again.write_text(code.read_text().replace(delivery.note(code)['manifest'], str(copy)))
+                rounds = [dict(entry, path=str(again)) if entry['path'] == str(code) else entry for entry in closure['rounds']]
+                later = dict(brief, rounds=[*last, str(again)]), dict(closure, rounds=rounds), root
+                if same:
+                    self.assertEqual(reviews.looked(*later), stays)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'after the last look'):
+                        reviews.looked(*later)
+            again.unlink()
             self.assertIsNone(reviews.looked(dict(brief, last_look=None), closure, root))
             self.grant('file-issues', tickets=[self.ticket])
             self.file('--unmerged')
-            self.assertEqual(reviews.unended(stays, root), [])
+            self.assertEqual(reviews.unended(stays, look, root), [])
+            self.assertEqual(reviews.unended(stays, 'another ruling', root), ['T1', 'T2'])
 
 
 class RealRoundTest(CheckedFixture):
