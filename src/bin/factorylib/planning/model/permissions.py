@@ -261,9 +261,9 @@ def form_facts(state, request):
             before = state['tickets'].get(ticket, dict(grants={}, limits=[]))
             lifted = [name for name in before['limits'] if name not in row['limits']]
             if lifted:
-                lines.append(f"Limits on this ticket that end: {', '.join(lifted)}")
+                lines.append(f"Limits you had set on this ticket that end: {', '.join(lifted)}")
             if row['limits']:
-                lines.append(f"Limits on this ticket that stay: {', '.join(row['limits'])}")
+                lines.append(f"Limits you had set on this ticket that stay: {', '.join(row['limits'])}")
         facts.append((f'Ticket {ticket}, in this factory run' if ticket else 'The whole project', lines))
     if not tickets:
         ended = sorted(f'{ticket} ({name})' for ticket, row in state['tickets'].items() for name in row['grants']

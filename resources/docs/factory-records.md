@@ -72,7 +72,7 @@ The owner can name one person or assistant outside the factory who may answer so
 - `no_delegate` in the result of a request says why its form has no choice for the delegate. The owner answers it.
 - **Always the owner's:** naming a delegate, the permissions of the whole project, giving back what was taken back, closing a ticket without its last look, the inactivity forms, and every statement with `--authorized-by` (`recovery refresh`, `retire`, `adopt`, `reauthorize` and `ticket restart`). No program checks who made such a statement, so check it yourself.
 - A delegate's answer approves no new account, key or live service, no deletion that cannot be undone and no weaker check, also when the text they approved names one. Ask the owner about these.
-- **A delegate cannot change what the owner answered themselves:** a permission for a ticket in this run, an item, the rounds of a decision, the place of an open problem. Ask for other permissions in a request of their own.
+- **A delegate cannot change what the owner answered themselves:** a permission for a ticket in this run, an item, the place of an open problem. More rounds they may grant, also after the owner did. Ask for other permissions in a request of their own.
 - A delegation holds in every run of the project. `project_changed` means that the ticket's note is in another project than its delivery: put it back.
 - **Never write the delegate's name** in a file, an issue, a pull request or a message to an agent. Write "the owner's delegate". The factory's own records keep the name.
 

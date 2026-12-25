@@ -162,9 +162,10 @@ def pinned(opened, action):
     if not opened['factory_run']:
         found = permission_answer(action, permission_state([]), None, None)
         return found if found['answer'] == 'owner' else dict(found, reason=STANDALONE, next='Ask the user of this conversation')
-    found = answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'])
-    if given_by(found.get('approval')):  # A delegate answers for one project, so the delivery has to be of that one still.
-        delivery_project(opened)
+    slug = project_of(opened)
+    found = answer(opened['planning_root'], slug, action, ticket=opened['ticket'], run=opened['run'])
+    if given_by(found.get('approval')):  # A delegate answers for one project: the one that gave this has to be the delivery's.
+        _require_pinned(opened, slug)
     return found
 
 
@@ -180,11 +181,15 @@ def _slug(planning):
     return Path(planning['path']).parent.parent.name
 
 
-def delivery_project(opened):
-    """The project that a delivery was pinned to, refused when its ticket's note is in another one now."""
+def _require_pinned(opened, slug):
     path = Path(opened['ticket_run'])
     planning = read_brief(path)[0].get('planning') if path.is_file() else None
-    return pinned_project(planning and _slug(planning), project_of(opened))
+    return pinned_project(planning and _slug(planning), slug)
+
+
+def delivery_project(opened):
+    """The project that a delivery was pinned to, refused when its ticket's note is in another one now."""
+    return _require_pinned(opened, project_of(opened))
 
 
 @contextmanager

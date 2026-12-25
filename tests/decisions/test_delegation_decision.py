@@ -160,13 +160,15 @@ class KindTest(Refusal):
         """O-L1."""
         by = dict(APPROVAL, delegate=dict(name=NAME, delegation=1))
         rounds, one, goes = (dict(owner_forms.QUESTIONS[kind]) for kind in ('rounds', 'item', 'leftover'))
-        for request in (rounds, one, goes):
+        for request in (one, goes):
             before = dict(request, approval=APPROVAL, ruling='f' * 64)
             self.assertEqual(delegable_answer(request, False, [before])[0], [])
             self.assertIn('themselves', delegable_answer(request, False, [before])[1])
             for other in (dict(before, approval=by), dict(before, decision=1, approval=None), dict(before, kind='look')):
                 self.assertTrue(delegable_answer(request, False, [other])[0])
-        self.assertTrue(delegable_answer(rounds, False, [dict(rounds, scope='S1', approval=APPROVAL)])[0])
+        # Rounds add up: nothing of the owner's is replaced. The most in one answer stays.
+        self.assertEqual(delegable_answer(dict(rounds, rounds=5), False, [dict(rounds, approval=APPROVAL)])[0], ['review-rounds'])
+        self.assertEqual(delegable_answer(dict(rounds, rounds=6), False, [dict(rounds, approval=APPROVAL)])[0], [])
         self.assertTrue(delegable_answer(goes, False, [dict(one, item=goes['item'], approval=APPROVAL)])[0])
         # Nor does a decision that the factory took with a delegate's permission.
         mine, theirs = dict(one, approval=APPROVAL), planning.given_by(by)

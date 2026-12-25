@@ -45,7 +45,7 @@ Every form has the owner's choice and a refusal. There was no way to say "I am n
 - **An answer counts when it is recorded.** `apply` reads the delegation under the project's lock. After the end, a withdrawal or another naming it is refused (`delegation_ended`), also when the choice was picked before.
 - **A naming form holds for one state of the ledger.** After a withdrawal or another naming it is stale. Without this, an old form could bring back what the owner had ended.
 - **The ledger names the delegate** and the delegation. Every other text says "the owner's delegate", without the name.
-- **An answer that the owner gave themselves stays** until they change it: a permission for a ticket, an item, more rounds for a decision, the place of an open problem.
+- **An answer that the owner gave themselves stays** until they change it: a permission for a ticket, an item, the place of an open problem.
 
 ### What stays the owner's
 
@@ -65,7 +65,8 @@ Every form has the owner's choice and a refusal. There was no way to say "I am n
 - **The name stays out of what agents read.** A checker's words can end in a public issue, and no program can find a name in them.
 - **A delivery belongs to the project it was started in.** When its note is in another project, no delegate can answer for it.
 - **The event that names a delegate must agree with its request.** When it does not, the ledger is damaged and no delegate's answer counts.
-- **After the owner granted more rounds for a decision, only they grant the next ones.** Their number was an answer too. The same holds for an item that a later ruling asks again.
+- **An item that a later ruling asks again is still the owner's,** once they answered it. More review rounds are not: they only add up, so a delegate may grant the next ones after the owner granted some, at most 5 in one answer.
+- **A form keeps its words across releases.** An owner can have one on the screen during an update, and an answer counts only for exactly that text. So a limit of a ticket reads "you had set" also when a delegate asked for it: the record does not say who did.
 - **A withdrawal does not say who made it.** So a delegate cannot restore what they withdrew themselves either.
 - **On Claude Code the coordinator writes the options,** so the factory compares them with the form's. Otherwise the delegate's choice could be missing without anybody noticing.
 

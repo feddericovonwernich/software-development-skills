@@ -1,6 +1,7 @@
 """The owner names a delegate, whose answers to permissions and intakes then count and are recorded as theirs (ADR-053)."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -156,6 +157,17 @@ class PermissionAnswerTest(Delegating, PermissionsFixture):
         self.take_back()  # What was answered before stays.
         self.assertEqual(self.verdict('commit', ticket=self.ticket), 'allowed')
         self.assertEqual(self.apply(request), applied)
+
+    def test_a_form_from_before_an_update_still_counts_after_it(self):
+        """The owner may have it on their screen while the factory is updated, so its words stay those of the release before."""
+        self.withdraw('push', ticket=self.ticket)
+        request = self.request('push', tickets=[self.ticket])
+        self.assertEqual(request.keys(), {'request', 'form'})
+        shown = re.sub('Limits [^:]* end: push', 'Limits you had set on this ticket that end: push', request['form'])
+        self.assertIn('you had set', shown)
+        self.reply(shown)
+        self.apply(request)
+        self.assertEqual(self.verdict('push', ticket=self.ticket), 'allowed')
 
     def test_an_answer_that_the_delegation_does_not_cover_when_it_is_recorded_is_none(self):
         self.name_delegate('ticket-permissions')

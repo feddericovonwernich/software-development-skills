@@ -70,9 +70,9 @@ def decided_item(found, link, identity, decision, adr):
 
 
 def _by_the_owner(subject, answers):
-    """Whether the owner themselves answered the same before: this item, or more rounds for this decision. An item keeps its id from
-    one ruling to the next, and where a leftover goes is asked by that id alone."""
-    same = {'rounds': ('gate', 'scope'), 'item': ('gate', 'scope', 'item'), 'leftover': ('item',)}[subject['kind']]
+    """Whether the owner themselves answered the same before. An item keeps its id from one ruling to the next, and where a leftover
+    goes is asked by that id alone. Rounds only add up, so more of them replace nothing."""
+    same = {'item': ('gate', 'scope', 'item'), 'leftover': ('item',)}[subject['kind']]
     return any(answer['kind'] == subject['kind'] and 'decision' not in answer and personal(answer.get('approval'))
                and all(answer[name] == subject[name] for name in same) for answer in answers)
 
@@ -88,12 +88,12 @@ def delegable_answer(request, data_risk, answers=()):
     data_risk: whether the item is about private data, security or lost data; answers: those the delivery has recorded."""
     if request['kind'] == 'look':
         return [], 'Only the owner closes a ticket without its last look'
-    if _by_the_owner(request, answers):
-        return [], 'The owner answered this themselves before, so only they change it'
     if request['kind'] == 'rounds':
         if request['rounds'] > DELEGATED_ROUNDS:
             return [], f'Only the owner grants more than {DELEGATED_ROUNDS} review rounds in one answer'
         return ['review-rounds'], ''
+    if _by_the_owner(request, answers):
+        return [], 'The owner answered this themselves before, so only they change it'
     return ['data-risk' if data_risk else {'item': 'items', 'leftover': 'leftovers'}[request['kind']]], ''
 
 

@@ -1,12 +1,20 @@
 """The owner's delegate answers what a delivery asks its owner: reviews, leftovers and renewed budgets (ADR-053)."""
 import json
 from pathlib import Path
+import sys
+from unittest.mock import patch
 
 from support.checked import CheckedFixture, finding, item, ref
+from support.cli import FACTORY
 from support.delegation import NAME, Delegating, choices
 from support.looks import LookFixture, issue
 from support.reset import ResetFixture
 from support.vault import ADR
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli import _permissions
+from factorylib.core import Failure
 
 BY = "The owner's delegate"
 
@@ -131,6 +139,16 @@ class ReviewAnswerTest(Delegating, CheckedFixture):
         self.cli('permission', 'apply', 'other', '--request', request['request'])
         with self.as_owner():
             self.call('permission', 'check', 'decide', self.record, status=1, violation='project_changed')
+        # The note goes back while the answer is being given: what counts is the project that gave it.
+        opened, read = layout('open', str(self.record)), _permissions.answer
+
+        def moved(*args, **options):
+            found = read(*args, **options)
+            (vault / 'other').rename(vault / 'demo')
+            return found
+        with patch.object(_permissions, 'answer', moved), self.assertRaises(Failure) as caught:
+            _permissions.pinned(opened, 'decide')
+        self.assertEqual(caught.exception.code, 'project_changed')
 
 
 class LeftoverAnswerTest(Delegating, LookFixture):
