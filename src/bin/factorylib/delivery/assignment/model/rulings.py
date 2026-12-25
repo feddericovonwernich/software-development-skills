@@ -21,8 +21,8 @@ _FINDING = {'id', 'mark', 'title', 'why', 'places', 'data_risk'}
 # What the issue of a leftover states, when the checker can say it.
 ISSUE_FIELDS = ('rule', 'steps', 'expected', 'actual', 'impact')
 _ITEM = {'id', 'state', 'title', 'why', 'places', 'fix', 'from', 'data_risk', 'untestable', *ISSUE_FIELDS}
-# Fields that only one kind of ruling uses. Some harnesses fill in every optional field: left empty, it says nothing.
-_OPTIONAL = {'untestable', 'serious', *ISSUE_FIELDS}
+# What a field that only one kind of ruling uses holds when a harness that fills in every optional field leaves it empty.
+_BLANK = {'untestable': False, 'serious': False, **dict.fromkeys(ISSUE_FIELDS, '')}
 _ID = re.compile(r'[A-Za-z][A-Za-z0-9-]{0,31}')
 _QUOTE = re.compile(r'"[^"\n]+"|`[^`\n]+`|“[^”\n]+”|```.+?```', re.S)
 _SHORT = 12
@@ -58,6 +58,11 @@ def flag_of(entry, name, where, code):
     return value
 
 
+def _says_nothing(field, value):
+    """Whether an item's field is one of another kind of ruling, left empty."""
+    return field in _BLANK and type(value) is type(_BLANK[field]) and value == _BLANK[field]
+
+
 def list_entries(entries, keys, what, code):
     """entries as a list of mappings with known keys and distinct ids, or a refusal that says which one is wrong."""
     if not isinstance(entries, list):
@@ -66,7 +71,7 @@ def list_entries(entries, keys, what, code):
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             _refuse(code, f'{what.capitalize()} {number} must be an object')
-        unknown = sorted(str(key) for key in entry.keys() - keys if key not in _OPTIONAL or not (entry[key] is False or entry[key] == ''))
+        unknown = sorted(str(key) for key in entry.keys() - keys if what != 'item' or not _says_nothing(key, entry[key]))
         if unknown:
             _refuse(code, f"{what.capitalize()} {number} has unknown fields: {', '.join(unknown)}")
         identity = entry.get('id')

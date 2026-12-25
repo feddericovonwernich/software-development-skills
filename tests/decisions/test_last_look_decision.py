@@ -102,6 +102,7 @@ class LastLookDecisionTest(Refusing):
         empty = dict(rule='', steps='', expected='', actual='', impact='')
         self.assertEqual(self.look(owed(), said(**empty)), self.look(owed(), said()))
         self.assertIn('steps', self.refused('invalid_ruling', self.look, owed(), said(steps='Count an empty list.')))
+        self.assertIn('steps', self.refused('invalid_ruling', self.look, owed(), said(steps=False)))
 
 
 def decision(revision='c1', **inputs):
