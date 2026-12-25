@@ -23,13 +23,15 @@ In a factory run, the test plan, the tests and the code of a slice or of the who
 | `staff` | Prepare both reviewers and accept both verdicts, whatever the first one says |
 | `check` | Prepare the lane `checker` on the same round, with its own prerequisite |
 | `operational` | A reviewer reported `BLOCKED`: record its [disposition](#dispose-of-a-rejecting-verdict), which routes the round |
-| `correct` | Dispatch the author or fixer. Its task lists the items; then a new round, both reviews and a ruling |
+| `correct` | Dispatch the author or fixer, and only a fixer when the ruling left gaps (`fixer_required`). Its task lists the items; then a new round, both reviews and a ruling |
 | `ask` | The owner answers an `OWNER` item |
 | `limit` | The decision's review rounds are used up: the owner grants more, or the ticket is blocked with that decision |
 | `approve` | The round is approved, also when a reviewer asked for changes |
 
-- **Reviewers** publish findings with ids in `findings` of `factory_submit_verdict` (CLI: `artifact verdict --findings FILE`). `REQUEST_CHANGES` needs at least one finding marked `now`, and `BLOCKED` at least one finding.
+- **Reviewers** publish every problem, with an id, in `findings` of `factory_submit_verdict` (CLI: `artifact verdict --findings FILE`); `body` holds only the coverage list and what they checked. `REQUEST_CHANGES` needs at least one finding marked `now`, and `BLOCKED` at least one finding.
 - **The checker** can be prepared only when both verdicts are accepted and no other review attempt of the decision is unfinished. From then on nothing is reviewed on that round or an earlier one; a new look needs a new round. It is always a fresh session of the seat `reviewChecker`, never someone who wrote, fixed, verified or reviewed this decision. It publishes with `factory_submit_ruling` (CLI: `artifact ruling DISPATCH --items FILE --body FILE`), and you accept the ruling like any handoff. There is one accepted ruling for a round, and one more after the owner answered its questions.
+- **The checker finishes first.** No new review round and no producer work of the decision starts while its checker is prepared and neither accepted nor settled (`ruling_unfinished`), or while the owner has answered every question and the next ruling is missing (`ruling_due`), at the limit too. Settle a lost checker and prepare the lane again. A checker of a round that is no longer the decision's latest is refused with `dispatch_stale`, and one whose files changed since it was dispatched with `lane_source_changed`: settle that attempt, with `--writer-inactive --digest SHA` if it published, and prepare the checker on the latest round.
+- **A decision that left the route** asks for nothing but to settle an attempt that is still open. Its open items go to the next ruling of the same gate, or to closure.
 - **You do not judge the findings.** `review dispose` is refused for `REQUEST_CHANGES` in a checked round. If you think a ruling is wrong, say so to the owner; never dispatch work or a review around it.
 
 ### What a ruling says
@@ -55,17 +57,17 @@ Five review rounds of a decision may end without approval since its last approva
 "$F" --root "$PLANNING" review answer-apply "$RECORD" --request "$REQUEST"
 ```
 
-An answer approves nothing. After every `OWNER` item is answered, prepare the checker once more on the same round. An `OWNER` item about how to build the confirmed scope can also be answered by a [decision the factory may take itself](../../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself): record it after the ruling, then `review answer-decide RECORD ROUND --item ID --decision N`. It is refused for an item about private data, security or lost data, and it is never the way to decide what the owner wants built.
+An answer approves nothing. After every `OWNER` item is answered, prepare the checker once more on the same round. An `OWNER` item about how to build the confirmed scope can also be answered by a [decision the factory may take itself](../../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself): record it after you accepted the ruling (an earlier one is refused), then `review answer-decide RECORD ROUND --item ID --decision N`. It is refused for an item about private data, security or lost data, and it is never the way to decide what the owner wants built.
 
 ### Leftovers
 
 Nothing real is dropped. Closure is refused while a checked round has a finding without a ruling, a `BLOCK` or an `OWNER` item, or while a `GAP`, `LATER` or `UNPROVEN` item has no end. `leftover list RECORD` shows each one with its next step:
 
-1. `leftover find RECORD ID` looks for an issue that already holds it. Always run it before you create one: an earlier creation may have worked although its answer was lost.
+1. `leftover find RECORD ID` looks for an issue that already holds it. Always run it before you create one: an earlier creation may have worked although its answer was lost. `complete: false` means that the search stopped before the older issues: search the repository for the marker it names before you create anything.
 2. `leftover text RECORD ID` returns the title and body. Read them: the issue may be public. Create the issue only with the owner's word, with this exact text, which carries the marker that finds it again.
 3. `leftover end RECORD ID --issue URL` reads the issue back and records it. A project whose origin is not a GitHub repository with issues records a Tech Debt ticket holding the same text with `--ticket ID`.
 
-Without the owner's word yet, `leftover end RECORD ID --with-owner` keeps the text and the question. The ticket may then be `Done`, but `schedule release` refuses to end the factory run until each has another end. The owner decides where an `UNPROVEN` item, or one about private data, security or lost data, goes: `review answer-request RECORD --leftover ID --goes WHERE`, where `WHERE` is `issue` or the place where they keep it. Only a later ruling can say that an item is fixed or not true.
+Without the owner's word yet, `leftover end RECORD ID --with-owner` keeps the text and the question. The ticket may then be `Done`, but `schedule release` refuses to end the factory run until each has another end. The owner decides where an `UNPROVEN` item, or one about private data, security or lost data, goes: `review answer-request RECORD --leftover ID --goes WHERE`, where `WHERE` is `issue` or the place where they keep it. Until they choose an issue, `leftover text` is refused for such an item. Only a later ruling can say that an item is fixed or not true.
 
 ## Dispose of a rejecting verdict
 
