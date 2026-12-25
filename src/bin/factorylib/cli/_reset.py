@@ -149,7 +149,7 @@ def reset(args):
                 folder = _durable._private(root / 'retry-requests', True)
                 state.update(reason=_text(args.reason), plan=_text(args.recovery_plan), nonce=secrets.token_hex(16),
                              offset=Path(state['session']).stat().st_size)
-                offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.project_of(opened), lambda: (['budgets'], ''))
+                offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.delivery_project(opened), lambda: (['budgets'], ''))
                 state.update(offered)
                 raw = _encode(state)
                 request = _digest(raw)
@@ -158,7 +158,7 @@ def reset(args):
             request = _request(root, args.request)
             check_reset_fresh(request, state)
             offered, directory = request.get('delegate'), root / 'retries' / key
-            with _delegations.fenced(opened['planning_root'], lambda: _permissions.project_of(opened), offered) as standing:
+            with _delegations.fenced(opened['planning_root'], lambda: _permissions.delivery_project(opened), offered) as standing:
                 approval = _approval.verify(Path(state['session']), _form(request, args.request), request['offset'],
                                             field='retry_reset', label=_APPROVE, offered=offered, standing=standing)
                 title = f'Retry round approved by {within(approval)}' if approval.get('delegate') else 'Owner-approved retry round'

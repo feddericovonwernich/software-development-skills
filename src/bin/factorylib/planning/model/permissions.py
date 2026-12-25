@@ -4,7 +4,7 @@ The ledger's events decide, with their parameters; the project's versioned recor
 Every consumer asks `answer` through `factory permission check` and composes it unchanged.
 """
 from ...core import Failure
-from .delegation import answerer, given_by
+from .delegation import answerer, given_by, personal
 
 FILE_ISSUES = 'file-issues'
 # What the owner can allow, each with what it lets the factory do.
@@ -261,9 +261,9 @@ def form_facts(state, request):
             before = state['tickets'].get(ticket, dict(grants={}, limits=[]))
             lifted = [name for name in before['limits'] if name not in row['limits']]
             if lifted:
-                lines.append(f"Limits you had set on this ticket that end: {', '.join(lifted)}")
+                lines.append(f"Limits on this ticket that end: {', '.join(lifted)}")
             if row['limits']:
-                lines.append(f"Limits you had set on this ticket that stay: {', '.join(row['limits'])}")
+                lines.append(f"Limits on this ticket that stay: {', '.join(row['limits'])}")
         facts.append((f'Ticket {ticket}, in this factory run' if ticket else 'The whole project', lines))
     if not tickets:
         ended = sorted(f'{ticket} ({name})' for ticket, row in state['tickets'].items() for name in row['grants']
@@ -315,7 +315,7 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
            'a ticket owner asks the coordinator with `question create`')
     row = state['tickets'].get(ticket, dict(grants={}, limits=[]))
     if action in row['limits']:
-        return report('ask', 'ticket', f'The owner set this limit for {ticket}', ask)
+        return report('ask', 'ticket', f'This is a limit for {ticket}', ask)
     grant = row['grants'].get(action)
     if grant and run and grant['run'] == run:
         return dict(report('allowed', 'ticket', f"{answerer(grant.get('approval'))} allowed it for {ticket} in this factory run"),
@@ -331,7 +331,7 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
         return report('ask', None, f"{answerer(grant.get('approval'))} allowed it for {ticket} in another factory run", ask)
     reasons = dict(unrecorded='The project has no standing permissions', declined='The owner declined standing permissions',
                    unconfirmed='This clone has the record but not the approval')
-    return report('ask', None, reasons.get(standing, 'The owner has not allowed it, or took it back'), ask)
+    return report('ask', None, reasons.get(standing, 'It is not allowed, or was taken back'), ask)
 
 
 def _asks(found, reason, following):
@@ -340,16 +340,24 @@ def _asks(found, reason, following):
     return dict(kept, answer='ask', scope=None, reason=reason, next=following)
 
 
-def taken_back(events, views):
-    """The permissions that somebody took back and the owner has not given the project again: withdrawn, left out of a newer project
-    form, or gone from the project's record, which is how the owner takes one back by hand. views: that record, committed and on disk."""
-    taken, state = set(), permission_state([])
+def _granted(state, ticket):
+    return set(state['tickets'].get(ticket, dict(grants={}))['grants'])
+
+
+def taken_back(events, views, tickets=()):
+    """The permissions that somebody took back and the owner has not given again: withdrawn, left out of a newer project form, or
+    gone from the project's record, which is how the owner takes one back by hand. views: that record, committed and on disk.
+    What a project form ended for one of these tickets alone counts too, until the owner allows it for that ticket or the project."""
+    taken, ended, state = set(), {ticket: set() for ticket in tickets}, permission_state([])
     for event in events:
-        before, state = set(state['project']['permissions']), _after(state, event)
-        after = set(state['project']['permissions'])
+        earlier, state = state, _after(state, event)
+        before, after = set(earlier['project']['permissions']), set(state['project']['permissions'])
         taken = (taken | before | (set(event['permissions']) if event['kind'] == 'withdrawal' and not event['tickets'] else set())) - after
+        for ticket, names in ended.items():
+            had, has = _granted(earlier, ticket), _granted(state, ticket)
+            ended[ticket] = (names | had - has) - has - after
     project = state['project']
-    return taken | {name for name in project['permissions'] for view in views
+    return taken.union(*ended.values()) | {name for name in project['permissions'] for view in views
                     if view is None or view['approval'] != project['approval'] or name not in view['permissions']}
 
 
@@ -359,9 +367,13 @@ def delegable_grant(events, request):
     if not tickets:
         return [], "Only the owner sets the permissions of the whole project: they would outlast a delegation"
     limits = {name for ticket in tickets for name in state['tickets'].get(ticket, dict(limits=[]))['limits']}
-    back = _ordered((taken_back(events, request['views']) | limits) & set(names))
+    back = _ordered((taken_back(events, request['views'], tickets) | limits) & set(names))
     if back:
         return [], f"{', '.join(back)}: this was taken back, or its record here is not the approved one, so only the owner gives it"
+    mine = {name for ticket in tickets for name, grant in state['tickets'].get(ticket, dict(grants={}))['grants'].items()
+            if name in names and grant['run'] == request['run'] and personal(grant.get('approval'))}
+    if mine:
+        return [], f"{', '.join(_ordered(mine))}: the owner allowed this for the ticket themselves, so only they change it. Ask for the others alone"
     for ticket in tickets if 'merge' in names else ():
         own = state['tickets'].get(ticket, dict(grants={}))['grants'].get('merge', dict(checks=[]))
         approved = {*state['project']['checks'], *own['checks']}

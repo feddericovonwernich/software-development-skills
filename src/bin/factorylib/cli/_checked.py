@@ -12,7 +12,7 @@ from ..delivery.gate import (
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
     to_resolve, unpinned_limit,
 )
-from ..planning import delegate_limits, given_by, within
+from ..planning import DELEGATE_LIMITS, personal, within
 
 
 def ledger(link, root, fields):
@@ -167,16 +167,16 @@ def reasons_text(outcome, items):
 
 
 def answers_title(given):
-    return 'Answers to what the last ruling asked' if any(given_by(item.get('approval')) for item in given) else "The owner's answers"
+    return 'Answers to what the last ruling asked' if not all(personal(item.get('approval')) for item in given) else "The owner's answers"
 
 
 def _source(item):
     """Who stands behind an answer, where that is not the owner's own."""
-    who, by_delegate = within(item.get('approval')), given_by(item.get('approval'))
+    who, own = within(item.get('approval')), personal(item.get('approval'))
     if item.get('adr'):
-        return (f"\n\nDecided by the factory, with the permission of {who}: `{item['adr']}`" if by_delegate else
+        return (f"\n\nDecided by the factory, with the permission of {who}: `{item['adr']}`" if not own else
                 f"\n\nDecided by the factory, with the owner's standing permission: `{item['adr']}`")
-    return f"\n\nGiven by {who}. {delegate_limits(by_delegate['approval']['delegate']['name'])}" if by_delegate else ''
+    return '' if own else f'\n\nGiven by {who}. {DELEGATE_LIMITS}'
 
 
 def answers_text(given):
@@ -297,7 +297,7 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
         raise Failure('ruling_not_due', answer_reason(found))
     if found['answer'] != 'check':
         raise Failure('ruling_not_due', 'A checker rules once both verdicts are accepted, neither is BLOCKED, and the round has '
-                                        'no ruling, or the owner has answered every question of its last one')
+                                        'no ruling, or every question of its last one has an answer')
 
 
 def require_latest(brief, link, fields, root):

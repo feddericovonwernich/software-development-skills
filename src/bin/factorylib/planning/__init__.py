@@ -9,7 +9,7 @@ from .model import (
     checklist_violations, default_types, development_log, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
-    lifecycle, link_target, meaningful, missing_sections, names_ticket, planning_holds, new_note_body, new_project, next_sequence,
+    lifecycle, link_target, meaningful, missing_sections, names_ticket, pinned_project, planning_holds, new_note_body, new_project, next_sequence,
     note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,
     readiness_template, registered_type, replacement_conflicts, replay_required, require_active_asker,
@@ -34,7 +34,8 @@ from .model import (
 )
 from .model import (
     ANSWERS, DELEGATED_ROUNDS, MOST_DAYS, NAME_DELEGATE, NAMING_FIELD, USUAL_DAYS, answered_by, answerer, attributed, damaged_delegations, delegate_label,
-    delegate_limits, delegate_name, delegate_note, delegated_answers, delegation, delegation_end, delegation_event, end_delegation, form_choices, given_by, moment, offer,
+    DELEGATE_LIMITS, delegate_name, delegate_note, delegated_answers, delegation, delegation_end, delegation_event,
+    end_delegation, form_choices, given_by, moment, named_as_asked, offer, personal,
     require_fresh_naming, shown_moment, with_delegate, within,
 )
 from .records import (

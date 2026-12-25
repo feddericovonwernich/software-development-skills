@@ -1,10 +1,13 @@
 """The ledger of a project's delegations, and what a form offers the delegate (ADR-053)."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 
 from . import _durable, _ledger
-from ..core import Failure
-from ..planning import answerer, damaged_delegations, delegation, moment, offer, parse_delegation_event
+from ..core import Failure, component
+from ..planning import (
+    answerer, damaged_delegations, delegation, moment, named_as_asked, offer, parse_delegation_event, parse_delegation_request,
+)
 
 KIND = 'delegations'
 
@@ -18,8 +21,20 @@ def folder(root, slug, *, create=False):
 
 
 def events(root, slug):
-    """Every delegation and withdrawal of the project, in order."""
-    return _ledger.events(folder(root, slug), parse_delegation_event, damaged_delegations())
+    """Every delegation and withdrawal of the project, in order, each delegation with the request the owner answered."""
+    path = folder(root, slug)
+    found = _ledger.events(path, parse_delegation_event, damaged_delegations())
+    for event in found:
+        if event['kind'] == 'delegation' and not named_as_asked(event, requested(path, event['request']), slug):
+            raise damaged_delegations()
+    return found
+
+
+def requested(path, key):
+    """The naming request with this key, whose bytes the key names; None when there is none or it changed."""
+    source = path / 'requests' / f'{component(key)}.json' if path else None
+    raw = _durable._read(source, private=True) if source and source.is_file() else b''
+    return parse_delegation_request(raw) if hashlib.sha256(raw).hexdigest() == key else None
 
 
 def offering(root, slug, allows):
@@ -42,7 +57,7 @@ def offering(root, slug, allows):
     offered = offer(found, kinds, moment_)
     if offered:
         return dict(delegate=offered), {}
-    return {}, dict(no_delegate=why or f"The owner did not let {current['name']} answer this: {', '.join(kinds)}")
+    return {}, dict(no_delegate=why or f"The owner did not let their delegate answer this: {', '.join(kinds)}")
 
 
 @contextmanager

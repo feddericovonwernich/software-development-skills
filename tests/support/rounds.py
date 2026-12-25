@@ -22,7 +22,7 @@ def default_prerequisite(round_file, role):
 
 
 class RoundFixture(unittest.TestCase):
-    def factory(self, *args, status=0, violation=None):
+    def factory(self, *args, status=0, violation=None, says=''):
         if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
             args += ('--prerequisite', default_prerequisite(args[2], args[3]))
         result = factory_process.run([FACTORY, '--root', self.root, *args], cwd=self.root,
@@ -33,6 +33,7 @@ class RoundFixture(unittest.TestCase):
         self.assertEqual(bool(report['violations']), status != 0, report)
         if violation:
             self.assertEqual(report['violations'][0]['code'], violation, report)
+            self.assertIn(says, report['violations'][0]['message'])
         return report['data']
 
     def setUp(self):

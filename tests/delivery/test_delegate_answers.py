@@ -8,7 +8,7 @@ from support.looks import LookFixture, issue
 from support.reset import ResetFixture
 from support.vault import ADR
 
-BY = "The owner's delegate Robin"
+BY = "The owner's delegate"
 
 
 class ReviewAnswerTest(Delegating, CheckedFixture):
@@ -29,7 +29,7 @@ class ReviewAnswerTest(Delegating, CheckedFixture):
         self.assertIn('answer this: data-risk', risky['no_delegate'])
         self.assertEqual(set(choices(risky['form'])), {'deny', 'approve'})
         request = self.ask_item(path, 'T1')
-        self.assertIn('An answer of Robin approves no new account', request['form'])
+        self.assertIn("An answer of the owner's delegate approves no new account", request['form'])
         self.assertEqual(self.cli('review', 'answer-form', self.ticket, '--request', request['request'])['form'], request['form'])
         event = self.answered(request)
         self.assertEqual(event['approval']['delegate'], dict(name=NAME, delegation=1))
@@ -38,7 +38,8 @@ class ReviewAnswerTest(Delegating, CheckedFixture):
         self.owner_says(self.ask_item(path, 'T2'))
         checker = self.prepare_lane(path, 'checker')
         text = (Path(checker['dispatch']).parent / 'owner-answers.md').read_text()
-        self.assertEqual(text.count("Given by the owner's delegate Robin."), 1)
+        self.assertEqual(text.count("Given by the owner's delegate."), 1)
+        self.assertNotIn(NAME, text)
         # Nobody can turn an answer of the owner into one of a delegate, or the other way round.
         ledger = self.reviews.delivery / 'owner-answers/event-000001.json'
         ledger.chmod(0o600)
@@ -76,7 +77,28 @@ class ReviewAnswerTest(Delegating, CheckedFixture):
             self.call('decision', 'record', self.record, '--question', 'Show zero?', '--adr', 'docs/ADR-001-zero.md')
             self.call('review', 'answer-decide', self.record, path, '--item', 'T1', '--decision', '1')
         checker = self.prepare_lane(path, 'checker')
-        self.assertIn("with the permission of the owner's delegate Robin", (Path(checker['dispatch']).parent / 'owner-answers.md').read_text())
+        self.assertIn("with the permission of the owner's delegate", (Path(checker['dispatch']).parent / 'owner-answers.md').read_text())
+
+    def test_an_item_that_the_owner_answered_is_asked_of_them_again(self):
+        """O-L1: neither the delegate nor a decision by their permission replaces the owner's own answer."""
+        note = self.worktree / 'docs/ADR-001-zero.md'
+        note.parent.mkdir()
+        note.write_text(ADR)
+        path = self.question(finding())
+        self.owner_says(self.ask_item(path, 'T1'))
+        self.rule(path, [item('T1', 'BLOCK')])
+        newer = self.round_of_tests('second', role='fixer')
+        a, _ = self.both(newer, a='REQUEST_CHANGES')
+        self.rule(newer, [item('T1', 'OWNER', ref(a))])
+        self.name_delegate('ticket-permissions', 'items')
+        self.assertIn('The owner answered this themselves', self.ask_item(newer, 'T1')['no_delegate'])
+        request = self.request('decide', tickets=[self.ticket])
+        self.pick(request['form'])
+        self.apply(request)
+        with self.as_owner():
+            self.call('decision', 'record', self.record, '--question', 'Show zero?', '--adr', 'docs/ADR-001-zero.md')
+            self.call('review', 'answer-decide', self.record, newer, '--item', 'T1', '--decision', '1', status=1, violation='owner_answer_required')
+        self.owner_says(self.ask_item(newer, 'T1'))
 
     def test_a_project_that_cannot_be_found_keeps_only_the_extra_choice_away(self):
         """O-L10."""
@@ -89,6 +111,26 @@ class ReviewAnswerTest(Delegating, CheckedFixture):
         self.assertTrue(alone['no_delegate'])
         self.owner_says(own)  # Their own answer never rests on where the project is.
         note.rename(self.note)
+
+
+    def test_a_delegate_of_another_project_answers_nothing_of_this_delivery(self):
+        """A-M3: the note can move, and the delivery stays with the project it was started in."""
+        path = self.question(finding())
+        self.name_delegate('items')
+        asked = self.ask_item(path, 'T1')
+        vault = self.root / 'obsidian-vault/tickets-system'
+        (vault / 'demo').rename(vault / 'other')
+        for note in (vault / 'other').rglob('*.md'):
+            note.write_text(note.read_text().replace('tickets-system/demo/', 'tickets-system/other/'))
+        self.answered(asked, status=1, violation='project_changed')
+        self.project = 'other'
+        self.name_delegate('items', 'ticket-permissions')
+        self.assertIn('started in the project demo', self.ask_item(path, 'T1')['no_delegate'])
+        request = self.cli('permission', 'request', 'other', '--ticket', self.ticket, '--grant', 'decide')
+        self.pick(request['form'])
+        self.cli('permission', 'apply', 'other', '--request', request['request'])
+        with self.as_owner():
+            self.call('permission', 'check', 'decide', self.record, status=1, violation='project_changed')
 
 
 class LeftoverAnswerTest(Delegating, LookFixture):
@@ -105,10 +147,23 @@ class LeftoverAnswerTest(Delegating, LookFixture):
         found = self.leftovers()
         self.assertEqual((found['T1']['answered_by'], 'answered_by' in found['T2']), (BY, False))
         self.owner_says(self.ask_owner('--leftover', 'T2', '--goes', 'issue'))
-        self.assertEqual([one['allowed_by'] for one in self.read()['issues']], ["the owner's delegate Robin", 'owner'])
+        self.assertEqual([one['allowed_by'] for one in self.read()['issues']], ["the owner's delegate", 'owner'])
         self.file()
         self.assertEqual(len(self.issues()), 2)
         self.assertNotIn(NAME, json.dumps(self.issues()))
+
+    def test_the_owners_own_word_for_an_open_problem_stays(self):
+        """O-L1: a delegate cannot turn their "fix" into an issue."""
+        self.name_delegate('leftovers')
+        self.left_open(T1='UNPROVEN')
+        self.look([self.looked('T1', 'UNPROVEN')], [issue('T1')])
+        self.merged()
+        self.owner_says(self.ask_owner('--leftover', 'T1', '--goes', 'fix'))
+        request = self.ask_owner('--leftover', 'T1', '--goes', 'issue')
+        self.assertIn('The owner answered this themselves', request['no_delegate'])
+        self.assertEqual(set(choices(request['form'])), {'deny', 'approve'})
+        self.owner_says(request)
+        self.assertEqual(self.leftovers()['T1']['goes'], 'issue')
 
     def test_closing_without_the_last_look_stays_with_the_owner(self):
         self.name_delegate('leftovers', 'items', 'data-risk', 'budgets', 'review-rounds')
@@ -139,5 +194,5 @@ class BudgetTest(Delegating, ResetFixture):
         self.assertEqual({name: self.cli(*self.apply)[name] for name in ('sequence', 'approval')}, {name: event[name] for name in ('sequence', 'approval')})
         self.assertEqual(self.objective()['resetAction'], 'resume_authorized')
         record = max((self.directory / 'retries/counts').glob('record-*.md')).read_text()
-        self.assertIn("# Retry round approved by the owner's delegate Robin", record)
+        self.assertIn("# Retry round approved by the owner's delegate", record)
         self.assertNotIn('Owner-approved', record)

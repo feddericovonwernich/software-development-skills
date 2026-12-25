@@ -13,11 +13,19 @@ from support.permissions import CHECK, PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib import runtime
-from factorylib.cli import _confirm
+from factorylib.cli import _approval, _confirm, delegate
 from factorylib.core import Failure
 
 SESSION = '11111111-2222-4333-8444-555555555555'
 MINE = "I am Robin, the owner's delegate: "
+
+
+def claude_session(case):
+    """The transcript of a coordinator on Claude Code."""
+    case.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(case.base / 'claude')))
+    path = runtime.transcript(runtime.Reference('claude', 'id', SESSION), case.root)
+    transcripts.write(path, transcripts.claude_header(SESSION, case.root))
+    return path
 
 
 class NamingTest(Delegating, PermissionsFixture):
@@ -26,8 +34,11 @@ class NamingTest(Delegating, PermissionsFixture):
         self.assertFalse(self.delegations.exists())
         request = self.ask_to_name('intakes', 'items', 'intakes', status=1, violation='invalid_delegation')
         request = self.ask_to_name('items', 'intakes')
-        for part in ('Name: Robin.', 'confirm what gets built', '(7 days)', 'cannot check who picks a choice', 'value="deny" checked>Name nobody'):
+        for part in ('Name: Robin.', 'confirm what gets built', '(7 days), in the whole project and in every run',
+                     'cannot change an answer to a review or a permission for a ticket that you gave yourself',
+                     'cannot check who picks a choice', 'value="deny" checked>Name nobody'):
             self.assertIn(part, request['form'])
+        self.assertIn('until the run in which it is allowed ends', self.ask_to_name('ticket-permissions')['form'])  # A-M2.
         self.name_applied(request, status=1, violation='approval_required')
         self.pick(request['form'], 'deny')
         self.name_applied(request, status=1, violation='reset_denied')
@@ -72,6 +83,24 @@ class NamingTest(Delegating, PermissionsFixture):
         for days in (0, 31):
             self.ask_to_name('items', days=days, status=1, violation='invalid_delegation')
 
+    def test_on_claude_code_the_naming_form_shows_its_own_choices(self):
+        """A-LATER."""
+        path, yes = claude_session(self), 'I am the owner, and I name this delegate'
+        self.enterContext(patch.object(_approval, 'session', return_value=path))
+
+        def attempt(*labels):
+            made = delegate.request(SimpleNamespace(root=self.root, slug='demo', name=NAME, answers=['items'], days=7))
+            ask = dict(questions=[dict(question=made['form'], header='Delegate', multiSelect=False,
+                                       options=[dict(label=label, description='') for label in labels])])
+            transcripts.write(path, [transcripts.claude_asked(SESSION, self.root, ask, made['request'][:8]), transcripts.claude_answer(
+                SESSION, self.root, made['form'], yes, call=made['request'][:8])])
+            return delegate.apply(SimpleNamespace(root=self.root, slug='demo', request=made['request']))
+        for labels in ((yes,), ('Not now', yes), ('Name nobody', yes, 'Later')):
+            with self.assertRaises(Failure) as caught:
+                attempt(*labels)
+            self.assertEqual(caught.exception.code, 'reset_held')
+        self.assertEqual(attempt('Name nobody', yes)['delegate']['name'], NAME)
+
     def test_a_damaged_ledger_or_request_names_nobody_and_never_stops_the_owner(self):
         request = self.ask_to_name('ticket-permissions')
         path = self.delegations / 'requests' / f"{request['request']}.json"
@@ -93,6 +122,20 @@ class NamingTest(Delegating, PermissionsFixture):
         self.assertEqual(self.verdict('commit', ticket=self.ticket), 'allowed')
 
 
+    def test_a_naming_event_that_differs_from_what_was_asked_names_nobody(self):
+        """A-M5: a damaged event can say more than the form that the owner answered."""
+        self.name_delegate('intakes')
+        path = self.delegations / 'event-000001.json'
+        event = json.loads(path.read_text())
+        self.rewrite(path, json.dumps(dict(event, answers=['ticket-permissions', 'intakes'])).encode())
+        self.assertIn('damaged', self.request('commit', tickets=[self.ticket])['no_delegate'])
+        self.cli('delegate', 'show', 'demo', status=1, violation='invalid_delegations')
+        self.rewrite(path, json.dumps(event).encode())
+        self.assertEqual(self.cli('delegate', 'show', 'demo')['delegate']['answers'], ['intakes'])
+        (self.delegations / 'requests' / f"{event['request']}.json").unlink()
+        self.cli('delegate', 'show', 'demo', status=1, violation='invalid_delegations')
+
+
 class PermissionAnswerTest(Delegating, PermissionsFixture):
     def grant_by_delegate(self, *names, **options):
         request = self.request(*names, tickets=[self.ticket], **options)
@@ -101,15 +144,15 @@ class PermissionAnswerTest(Delegating, PermissionsFixture):
 
     def test_the_delegate_allows_something_for_a_ticket(self):
         self.name_delegate('ticket-permissions')
-        request = self.grant_by_delegate('commit', 'next-ticket')
+        request = self.grant_by_delegate('commit', 'push')
         self.assertEqual(choices(request['form'])['delegate'], MINE + 'Approve these permissions')
         self.assertIn('Always with the owner:', request['form'])
         self.assertEqual(self.cli('permission', 'form', 'demo', '--request', request['request'])['form'], request['form'])
         applied = self.apply(request)
-        self.assertEqual(applied['answered_by'], "The owner's delegate Robin")
+        self.assertEqual(applied['answered_by'], "The owner's delegate")
         found = self.allowed('commit', ticket=self.ticket)
-        self.assertEqual((found['answer'], found['approval']['delegate']), ('allowed', dict(name=NAME, delegation=1)))
-        self.assertIn("The owner's delegate Robin allowed it", found['reason'])
+        self.assertEqual((found['answer'], found['approval']['delegate']), ('allowed', dict(delegation=1)))
+        self.assertIn("The owner's delegate allowed it", found['reason'])
         self.take_back()  # What was answered before stays.
         self.assertEqual(self.verdict('commit', ticket=self.ticket), 'allowed')
         self.assertEqual(self.apply(request), applied)
@@ -132,7 +175,7 @@ class PermissionAnswerTest(Delegating, PermissionsFixture):
         before = self.request('commit', tickets=[self.ticket])
         self.name_delegate('intakes')
         without = self.request('commit', tickets=[self.ticket])
-        self.assertIn('did not let Robin answer this: ticket-permissions', without['no_delegate'])
+        self.assertIn('did not let their delegate answer this: ticket-permissions', without['no_delegate'])
         for request in (before, without):
             self.assertEqual(set(choices(request['form'])), {'deny', 'approve'})
             self.pick(request['form'], label=MINE + 'Approve these permissions')
@@ -158,6 +201,8 @@ class PermissionAnswerTest(Delegating, PermissionsFixture):
         self.apply(self.grant_by_delegate('merge', checks=[CHECK, 'CI/more']))
         self.assertIn('Only the owner says which checks', self.request('merge', tickets=[self.ticket], checks=['CI/more'])['no_delegate'])
         self.apply(self.grant_by_delegate('push'))
+        self.grant('decide', tickets=[self.ticket])
+        self.assertIn('decide: the owner allowed this', self.request('decide', 'push', tickets=[self.ticket])['no_delegate'])
         self.withdraw('push', ticket=self.ticket)
         self.assertIn('push: this was taken back', self.request('push', tickets=[self.ticket])['no_delegate'])
         text = self.permissions_note.read_text()
@@ -187,13 +232,13 @@ class IntakeAnswerTest(Delegating, PermissionsFixture):
     def test_the_delegate_confirms_what_gets_built(self):
         self.name_delegate('intakes')
         request = self.pages('delegate')
-        self.assertIn('An answer of Robin approves no new account', request['asks'][0]['html'])
+        self.assertIn("An answer of the owner's delegate approves no new account", request['asks'][0]['html'])
         self.assertEqual(self.cli('intake', 'confirm-form', 'demo', '--request', request['request'])['asks'], request['asks'])
         applied = self.confirm_apply(request)
-        self.assertEqual(applied['answered_by'], "The owner's delegate Robin")
+        self.assertEqual(applied['answered_by'], "The owner's delegate")
         self.assertIn("given by the owner's delegate", applied['evidence'])  # That line goes into a note, which can be public.
         self.assertNotIn(NAME, applied['evidence'])
-        self.assertIn("The owner's delegate Robin confirmed", self.standing()['reason'])
+        self.assertIn("The owner's delegate confirmed", self.standing()['reason'])
         self.withdraw_intake()
         self.assertIn('only the owner gives it again', self.ask_to_confirm('DEM-R-001')['no_delegate'])
 
@@ -214,9 +259,7 @@ class IntakeAnswerTest(Delegating, PermissionsFixture):
 
     def test_on_claude_code_the_delegates_option_is_the_one_the_factory_wrote(self):
         self.name_delegate('intakes')
-        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base / 'claude')))
-        path = runtime.transcript(runtime.Reference('claude', 'id', SESSION), self.root)
-        transcripts.write(path, transcripts.claude_header(SESSION, self.root))
+        path = claude_session(self)
         self.enterContext(patch.object(_confirm, '_session', return_value=path))
 
         def attempt(label, change=lambda ask: ask):
@@ -234,5 +277,5 @@ class IntakeAnswerTest(Delegating, PermissionsFixture):
             with self.assertRaises(Failure) as caught:
                 attempt(label, change)
             self.assertEqual(caught.exception.code, code)
-        self.assertEqual(attempt(MINE + 'Confirm this scope')['answered_by'], "The owner's delegate Robin")
+        self.assertEqual(attempt(MINE + 'Confirm this scope')['answered_by'], "The owner's delegate")
         self.assertEqual(self.standing()['answer'], 'confirmed')

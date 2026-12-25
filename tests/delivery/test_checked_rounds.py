@@ -85,7 +85,7 @@ class CheckedRoundTest(CheckedFixture):
         self.prepare_lane(path, 'fresh-b', status=1, violation='review_closed')
         self.assertEqual(self.next()['action'], 'launch')
         self.rule(path, prepared=checker)
-        self.prepare_lane(path, 'checker', status=1, violation='ruling_not_due')
+        self.prepare_lane(path, 'checker', status=1, violation='ruling_not_due', says='every question of its last one has an answer')
         self.gate(path)
 
     def test_a_checker_waits_for_every_review_of_the_decision(self):

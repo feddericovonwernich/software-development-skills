@@ -44,7 +44,7 @@
    "action": "push",
    "answer": "ask",
    "next": "The coordinator asks the owner with `factory permission request` for this ticket; a ticket owner asks the coordinator with `question create`",
-   "reason": "The owner has not allowed it, or took it back",
+   "reason": "It is not allowed, or was taken back",
    "scope": null
   }
  ],

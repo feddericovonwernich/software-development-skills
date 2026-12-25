@@ -10,7 +10,7 @@ import re
 
 from ...core import Failure
 from .bodies import section_start
-from .delegation import answerer, attributed, delegate_label, delegate_limits, delegate_note, given_by, with_delegate, within
+from .delegation import DELEGATE_LIMITS, answerer, attributed, delegate_label, delegate_note, given_by, with_delegate, within
 from .identity import planning_id
 from .intake import REPLAY_OWNER
 
@@ -210,7 +210,7 @@ def confirmation_answer(events, slug, identifier, text):
         answer, reason = 'unconfirmed', (f'The owner has not confirmed the intake {identifier} here; with `--ready` in place of its ID, one '
                                          'request covers every intake that a waiting ticket comes from')
     elif last['kind'] == 'withdrawal':
-        answer, reason = 'withdrawn', f"The owner withdrew the intake {identifier}: {last['reason']}"
+        answer, reason = 'withdrawn', f"The confirmation of the intake {identifier} was withdrawn: {last['reason']}"
     elif last_confirmed(events, identifier) == text:
         given = given_by(last['approvals'][0])
         answer, reason = 'confirmed', f"{answerer(last['approvals'][0])} confirmed this text of the intake {identifier}"
@@ -362,7 +362,7 @@ def paged(text, limit):
 def confirmation_asks(text, slug, key, *, plain, limit, changes, own=True, offered=None):
     """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal. own: whether the
     owner confirmed the last text themselves; offered: the delegate whose choice each page also has."""
-    said = [delegate_limits(offered['name']), delegate_note(offered)] if offered else []
+    said = [DELEGATE_LIMITS, delegate_note(offered)] if offered else []
     label = delegate_label(offered, CONFIRM) if offered else ''
 
     def shown(part, number, total, notice=''):

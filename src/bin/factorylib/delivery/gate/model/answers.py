@@ -7,7 +7,7 @@ implementation decision can also be answered by a decision recorded with its ADR
 import re
 
 from ....core import Failure
-from ....planning import DELEGATED_ROUNDS, attributed, given_by
+from ....planning import DELEGATED_ROUNDS, attributed, given_by, personal
 
 ANSWER_FIELD = 'review_answer'
 APPROVE_ANSWER = 'Record this as my answer'
@@ -69,11 +69,27 @@ def decided_item(found, link, identity, decision, adr):
                 decision=decision['number'], adr=decision['adr'], **given_by(decision.get('approval')))
 
 
-def delegable_answer(request, data_risk):
+def _by_the_owner(subject, answers):
+    """Whether the owner themselves answered the same before: this item, or more rounds for this decision. An item keeps its id from
+    one ruling to the next, and where a leftover goes is asked by that id alone."""
+    same = {'rounds': ('gate', 'scope'), 'item': ('gate', 'scope', 'item'), 'leftover': ('item',)}[subject['kind']]
+    return any(answer['kind'] == subject['kind'] and 'decision' not in answer and personal(answer.get('approval'))
+               and all(answer[name] == subject[name] for name in same) for answer in answers)
+
+
+def require_not_the_owners(event, decision, answers):
+    """Refuse a decision, taken with the permission of the owner's delegate, that would replace what the owner answered themselves."""
+    if not personal(decision.get('approval')) and _by_the_owner(event, answers):
+        raise Failure('owner_answer_required', f"The owner answered {event['item']} themselves before, so only they change that")
+
+
+def delegable_answer(request, data_risk, answers=()):
     """What a delegation must hold for its delegate to give this answer: (its kinds, ''), or ([], why only the owner can).
-    data_risk: whether the item is about private data, security or lost data."""
+    data_risk: whether the item is about private data, security or lost data; answers: those the delivery has recorded."""
     if request['kind'] == 'look':
         return [], 'Only the owner closes a ticket without its last look'
+    if _by_the_owner(request, answers):
+        return [], 'The owner answered this themselves before, so only they change it'
     if request['kind'] == 'rounds':
         if request['rounds'] > DELEGATED_ROUNDS:
             return [], f'Only the owner grants more than {DELEGATED_ROUNDS} review rounds in one answer'

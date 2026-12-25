@@ -1,6 +1,7 @@
 """What the owner is asked and what their answers leave, made from fixed data: the texts from before a delegate existed (ADR-053).
 
-`owner_forms.json` holds what the code of that time made. A project without a delegation still gets exactly these.
+`owner_forms.json` holds what the code of that time made. A project without a delegation still gets these, but for the messages
+that became neutral, of which one is here: a permission that is not allowed no longer says who took it back.
 """
 import json
 import sys

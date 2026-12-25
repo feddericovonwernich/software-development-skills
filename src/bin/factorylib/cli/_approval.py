@@ -38,12 +38,13 @@ def _counted(found, offered, standing):
     return [dict(item, delegate=who) for item in kept] if who else kept
 
 
-def verify(path, form, offset, *, field, label, offered=None, standing=None):
+def verify(path, form, offset, *, field, label, offered=None, standing=None, compared=False):
     """The approval of this form. offered: the delegate that the request keeps, whose choice the form then shows; standing: reads
-    the project's delegations. The caller holds their lock until it has recorded the answer."""
+    the project's delegations. The caller holds their lock until it has recorded the answer. compared: whether the choices must be
+    the form's where a harness shows them apart from it, as they must with an offer."""
     # The request names the transcript only by its path, which lies in its harness's own store.
     entries = runtime.approval_entries(path, offset, runtime.transcript_harness(path))
-    extra = dict(delegate=delegate_label(offered, label), choices=form_choices(form)) if offered else {}
+    extra = dict(delegate=delegate_label(offered, label) if offered else None, choices=form_choices(form) if offered or compared else None)
     return _counted([owner_approval(entries, form, field=field, label=label, session=str(path), **extra)], offered, standing)[0]
 
 

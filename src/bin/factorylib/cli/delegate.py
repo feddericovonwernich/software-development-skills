@@ -6,11 +6,11 @@ from pathlib import Path
 import secrets
 
 from . import _approval, _delegations, _durable, _ledger, _runtime
-from ..core import Failure, component
+from ..core import Failure
 from ..delivery.assignment import names_session
 from ..planning import (
     ANSWERS, MOST_DAYS, NAME_DELEGATE, NAMING_FIELD, USUAL_DAYS, applied_grant, delegate_name, delegated_answers, delegation, delegation_end,
-    delegation_event, end_delegation, parse_delegation_request, require_fresh_naming, shown_moment,
+    delegation_event, end_delegation, require_fresh_naming, shown_moment,
 )
 from .project import project_dir
 from .schedule import _ownership
@@ -22,11 +22,13 @@ def _form(data, key, before):
     replaced = f"<p>It replaces {before['name']}, until {shown_moment(before['until'])}.</p>" if before else ''
     return (f"<form><p>Delegate request {key}</p><p>{data['slug']} / who may answer for you</p>"
             f'<p>Name: {name}. A person or an assistant outside this factory: no coordinator, ticket owner or worker.</p>'
-            f"<p>{name} may do this for you until {shown_moment(data['until'])} ({data['days']} days):</p><ul>{lines}</ul>{replaced}"
+            f"<p>{name} may do this for you until {shown_moment(data['until'])} ({data['days']} days), in the whole project and in every "
+            f'run of the factory until then:</p><ul>{lines}</ul>{replaced}'
             '<p>Always yours: naming a delegate; the permissions of the whole project; giving back what you took back; closing a ticket '
             'without its last look; saying that an old writer is inactive or an old delivery is over; new accounts, keys or live services; '
             'deleting what cannot be recovered; weakening a guard, a review or a gate.</p>'
-            f'<p>These answers count like yours, and are recorded as given by {name}. You can take this back at any time; what was answered '
+            f'<p>These answers count like yours, and are recorded as given by {name}. They cannot change an answer to a review or a '
+            'permission for a ticket that you gave yourself. You can take this back at any time; what was answered '
             'before stays. The factory cannot check who picks a choice in this terminal.</p>'
             '<fieldset><legend>Name this delegate?</legend>'
             f'<label><input type="radio" name="{NAMING_FIELD}" value="deny" checked>Name nobody</label>'
@@ -59,12 +61,10 @@ def request(args):
 
 
 def _requested(root, slug, key):
-    folder = _delegations.folder(root, slug)
-    path = folder / 'requests' / f'{component(key)}.json' if folder else None
-    raw = _durable._read(path, private=True) if path and path.is_file() else b''
-    if hashlib.sha256(raw).hexdigest() != key:
+    found = _delegations.requested(_delegations.folder(root, slug), key)
+    if found is None:
         raise Failure('delegation_request', 'Use the request that `factory delegate request` returned for this project')
-    return parse_delegation_request(raw)
+    return found
 
 
 def form(args):
@@ -81,7 +81,7 @@ def apply(args):
         if event is None:
             require_fresh_naming(data, _observed(slug, owner, events, root))
             approval = _approval.verify(Path(data['session']), _shown(events, data, args.request), data['offset'],
-                                        field=NAMING_FIELD, label=NAME_DELEGATE)
+                                        field=NAMING_FIELD, label=NAME_DELEGATE, compared=True)
             event = delegation_event(data, len(events) + 1, args.request, approval)
             _ledger.append(_delegations.folder(root, slug), event)
             events.append(event)

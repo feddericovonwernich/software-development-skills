@@ -20,7 +20,7 @@ from .confirmation import (
     fitting, form_text, how_to_confirm, misplaced_parts, require_same_scope, text_digest, unconfirmation_event,
 )
 from .readiness import (
-    RESUMABLE, ROLES, admit_planning, planning_holds,
+    RESUMABLE, ROLES, admit_planning, pinned_project, planning_holds,
     canonical_epic_violations, checklist_violations, epic_parent_violations, is_process_improvement,
     names_ticket, parent_epic, pi_evidence_violations, pi_feedback_entries, planning_ticket, readiness_template,
     registered_type, replay_required, resumes, scenario_violations, ticket_content_judgments, ticket_content_violations,
@@ -53,7 +53,8 @@ from .bootstrap import (
 )
 from .delegation import (
     ANSWERS, DELEGATED_ROUNDS, MOST_DAYS, NAME_DELEGATE, NAMING_FIELD, USUAL_DAYS, answered_by, answerer, attributed, check_delegation_event, damaged_delegations, delegate_label,
-    delegate_limits, delegate_name, delegate_note, delegated_answers, delegation, delegation_end, delegation_event, end_delegation, form_choices, given_by, moment, offer,
+    DELEGATE_LIMITS, delegate_name, delegate_note, delegated_answers, delegation, delegation_end, delegation_event,
+    end_delegation, form_choices, given_by, moment, named_as_asked, offer, personal,
     require_fresh_naming, shown_moment, with_delegate, within,
 )
 from .content import (

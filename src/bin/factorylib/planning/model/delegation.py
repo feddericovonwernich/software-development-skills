@@ -11,8 +11,8 @@ from ...core import Failure
 DELEGATED_ROUNDS = 5  # The most review rounds that a delegate grants in one answer.
 # What the owner can let a delegate answer, each as the naming form says it.
 ANSWERS = {
-    'ticket-permissions': 'what this factory may do for one ticket in this run: start it, commit, push, open its pull request and merge it '
-                          'with the checks you approved, use its model logins, file its issues',
+    'ticket-permissions': 'what this factory may do for one ticket, until the run in which it is allowed ends: start it, commit, push, open '
+                          'its pull request and merge it with the checks you approved, use its model logins, file its issues',
     'intakes': 'confirm what gets built',
     'review-rounds': f'grant more review rounds at the limit, at most {DELEGATED_ROUNDS} in one answer',
     'items': 'answer a question that a review asks you. With ticket-permissions, also let the factory take decisions inside a ticket '
@@ -61,9 +61,10 @@ def delegated_answers(values):
 
 
 def delegation_end(now, days):
+    """The first moment without the delegation: a whole minute, as the owner reads it."""
     if not 1 <= days <= MOST_DAYS:
         raise Failure('invalid_delegation', f'A delegation lasts from 1 to {MOST_DAYS} days')
-    return moment(now + timedelta(days=days))
+    return moment((now + timedelta(days=days)).replace(second=0, microsecond=0))
 
 
 def require_fresh_naming(request, observed):
@@ -102,6 +103,16 @@ def check_delegation_event(event, sequence):
     return event
 
 
+def named_as_asked(event, request, slug):
+    """Whether a naming event says what its request does, and holds the owner's answer to that one."""
+    try:
+        return (all(request[key] == value for key, value in dict(
+                    slug=slug, ledger=event['sequence'] - 1, **{name: event[name] for name in ('name', 'answers', 'until', 'run')}).items())
+                and event['approval']['session'] == request['session'])
+    except (KeyError, TypeError):
+        return False
+
+
 def damaged_delegations():
     return Failure('invalid_delegations', "The ledger of delegations is damaged; no delegate's answer counts until it is reconciled")
 
@@ -135,10 +146,10 @@ def answered_by(chosen, offered, events, now):
         raise Failure('delegate_not_allowed', 'Only the owner answers this form')
     found = delegation(events(), now)
     if not found or (found['name'], found['sequence']) != (offered['name'], offered['delegation']):
-        raise Failure('delegation_ended', f"The delegation of {offered['name']} ended or was replaced before this answer was recorded, so it does "
-                                          'not count. Make a new request')
+        raise Failure('delegation_ended', 'The delegation ended or was replaced before this answer was recorded, so it does not count. '
+                                          'Make a new request')
     if not set(offered['kinds']) <= set(found['answers']):
-        raise Failure('delegate_not_allowed', f"The owner did not let {found['name']} answer this: {', '.join(offered['kinds'])}")
+        raise Failure('delegate_not_allowed', f"The owner did not let their delegate answer this: {', '.join(offered['kinds'])}")
     return dict(name=found['name'], delegation=found['sequence'])
 
 
@@ -148,10 +159,14 @@ def attributed(approval, request):
     return approval.get('delegate') in (None, {name: offered.get(name) for name in ('name', 'delegation')})
 
 
+def personal(approval):
+    """Whether the owner gave a recorded answer themselves. Only they change that one."""
+    return not (approval or {}).get('delegate')
+
+
 def answerer(approval):
-    """Who gave a recorded answer, to begin a sentence."""
-    given = (approval or {}).get('delegate')
-    return f"The owner's delegate {given['name']}" if given else 'The owner'
+    """Who gave a recorded answer, to begin a sentence. Without the name: a model may copy it into a public text."""
+    return 'The owner' if personal(approval) else "The owner's delegate"
 
 
 def within(approval):
@@ -161,9 +176,9 @@ def within(approval):
 
 
 def given_by(approval):
-    """What a view or a later record keeps of who gave an answer: {'approval': {'delegate': ...}}, or nothing for the owner."""
-    given = (approval or {}).get('delegate')
-    return dict(approval=dict(delegate=given)) if given else {}
+    """What a view or a later record keeps of who gave an answer: the number of the delegation, or nothing for the owner. The name
+    stays in the ledgers, since agents read the rest and can copy it."""
+    return {} if personal(approval) else dict(approval=dict(delegate=dict(delegation=approval['delegate']['delegation'])))
 
 
 # The delegate's choice on a form
@@ -176,10 +191,9 @@ def delegate_note(offered):
     return f"The owner uses the second choice. {offered['name']}, the owner's delegate, uses only the last one."
 
 
-def delegate_limits(name):
-    """What no answer of a delegate approves, whatever its free text says. No program can read that in a text."""
-    return (f'An answer of {name} approves no new account, key or live service, no deletion that cannot be undone, and no weaker check. '
-            'Those stay with the owner.')
+# What no answer of a delegate approves, whatever its free text says. No program can read that in a text.
+DELEGATE_LIMITS = ("An answer of the owner's delegate approves no new account, key or live service, no deletion that cannot be undone, and no "
+                   'weaker check. Those stay with the owner.')
 
 
 def with_delegate(form, offered, *, field, label, limits=False):
@@ -187,7 +201,7 @@ def with_delegate(form, offered, *, field, label, limits=False):
     if not offered:
         return form
     above, choices = form.rsplit('<fieldset>', 1)
-    notes = [*([delegate_limits(offered['name'])] if limits else []), delegate_note(offered)]
+    notes = [*([DELEGATE_LIMITS] if limits else []), delegate_note(offered)]
     return (above + ''.join(f'<p>{note}</p>' for note in notes) + '<fieldset>' + choices.replace(
         '</fieldset>', f'<label><input type="radio" name="{field}" value="{DELEGATE}">{delegate_label(offered, label)}</label></fieldset>'))
 

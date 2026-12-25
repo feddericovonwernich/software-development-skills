@@ -10,7 +10,7 @@ from ..core import Failure, component, result
 from ..delivery.assignment import LAST_LOOK
 from ..delivery.gate import (
     ANSWER_FIELD, APPROVE_ANSWER, check_answer_fresh, check_answer_request, check_decided_answer, check_owner_answer,
-    decided_item, delegable_answer, item_subject, look_waiver, owner_answer, parse_answer_request, parse_owner_answer, rounds_subject,
+    decided_item, delegable_answer, item_subject, look_waiver, owner_answer, parse_answer_request, parse_owner_answer, require_not_the_owners, rounds_subject,
 )
 from ..delivery.ticket import find_leftover, in_force, read_brief
 from ..planning import with_delegate
@@ -162,8 +162,8 @@ def request(args):
             brief = _brief(opened)
             state = _state(opened, brief, owner, *_subject(opened, brief, args))
             state.update(nonce=secrets.token_hex(16), offset=Path(state['session']).stat().st_size)
-            offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.project_of(opened),
-                                                   lambda: delegable_answer(state, _data_risk(opened, brief, state)))
+            offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.delivery_project(opened),
+                                                   lambda: delegable_answer(state, _data_risk(opened, brief, state), recorded(opened)))
             state.update(offered)
             raw = _ledger.encode(state)
             key = hashlib.sha256(raw).hexdigest()
@@ -185,7 +185,7 @@ def apply(args):
             brief = _brief(opened)
             check_answer_fresh(data, _state(opened, brief, owner, *_again(opened, brief, data)))
             offered = data.get('delegate')
-            with _delegations.fenced(opened['planning_root'], lambda: _permissions.project_of(opened), offered) as standing:
+            with _delegations.fenced(opened['planning_root'], lambda: _permissions.delivery_project(opened), offered) as standing:
                 approval = _approval.verify(Path(data['session']), _form(data, args.request), data['offset'],
                                             field=ANSWER_FIELD, label=APPROVE_ANSWER, offered=offered, standing=standing)
                 event = owner_answer(data, len(events) + 1, args.request, approval)
@@ -223,7 +223,9 @@ def decide(args):
         text = (adr_bytes(opened['worktree'], entry['adr']) or b'').decode('utf-8', 'replace') if entry else ''
         found = decided_item(_checked.latest_answer(opened, brief, fields['gate'], fields['scope']), link, args.item, entry,
                              text)
-        event = dict(found, gate=fields['gate'], scope=fields['scope'], round=link, schema=1, sequence=len(recorded(opened)) + 1)
+        answers = recorded(opened)
+        event = dict(found, gate=fields['gate'], scope=fields['scope'], round=link, schema=1, sequence=len(answers) + 1)
+        require_not_the_owners(event, entry, answers)
         _ledger.append(folder(root, create=True), event)
         return result(event, judgment_required=(
             'Only an implementation decision is answered this way, never what the owner wants built.',))
