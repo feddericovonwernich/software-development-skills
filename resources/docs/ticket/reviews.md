@@ -40,15 +40,15 @@ In a factory run, the test plan, the tests and the code of a slice or of the who
 | State | Meaning | Blocks |
 |---|---|---|
 | `BLOCK` | a real problem that must be fixed now | yes |
-| `GAP` | a missing test for an ordinary mistake | once: in the first ruling a tests decision ever gets, unless no test could show it |
+| `GAP` | a missing test for an ordinary mistake | once: in the first ruling a tests decision ever gets, unless no test could show it. One about private data, security or lost data also in the first ruling after each approval or renewal |
 | `OWNER` | only the owner can say what is wanted | yes, until a ruling after the answer |
 | `LATER` | real, and can wait | no |
 | `UNPROVEN` | claimed and not shown, with the check that would settle it | no |
 | `WRONG`, `CLOSED` | not true, or fixed, with the place that shows it | no |
 
-A ruling is refused while a finding or an item it owes has no state. After a first tests ruling with gaps, a fixer changes the tests or gives a reason for each gap it leaves (`gap_reasons` of `factory_submit_outcome`, CLI `assignment complete --gap-reasons JSON`). The next review round needs that accepted outcome (`gaps_unanswered`), and the next ruling judges the reasons.
+A ruling is refused while a finding or an item it owes has no state. After a tests ruling that gaps held, a fixer changes the tests or gives a reason for each gap it leaves (`gap_reasons` of `factory_submit_outcome`, CLI `assignment complete --gap-reasons JSON`). The next review round needs that accepted outcome (`gaps_unanswered`), and the next ruling judges the reasons.
 
-An approval or a renewal does not make a new first ruling. A gap that a later ruling states stays open, with its id, for the code review and the last look, and does not hold its round. When a renewal comes before a fixer answered the first ruling's gaps, the next fixer's task lists them. The checker's `claims.md` says whether a gap holds its round. A round with `ruling_rule: 1`, from an earlier build, keeps its rule: there a gap holds again in the first ruling after each approval or renewal.
+An approval or a renewal does not make a new first ruling. A gap that does not hold its round stays open, with its id, for the code review and the last look. The checker's `claims.md` says which gaps hold its round. Until the next ruling, every fixer's task lists the gaps that held the last one and have no reason yet, also after a renewal or a round that ended without a ruling. Once one fixer answered, an author may go on too. A round with `ruling_rule: 1`, from an earlier build, keeps its rule: there every gap holds again in the first ruling after each approval or renewal, and a renewal ends what its gaps ask for.
 
 ### Ask the owner
 

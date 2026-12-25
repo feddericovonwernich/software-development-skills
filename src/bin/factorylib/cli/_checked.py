@@ -9,7 +9,7 @@ from ..core import Failure
 from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
     REVIEWERS, answer_reason, asked, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished,
-    check_within_limit, checked_decision, first_ruling, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer,
+    check_within_limit, checked_decision, fixer_gaps, gaps_that_hold, is_checked, latest_seats, owed, pins_ruling, round_answer,
     standing, technical_digest, unpinned_limit,
 )
 from ..planning import DELEGATE_LIMITS, personal, within
@@ -138,7 +138,7 @@ def owes(opened, brief, gate, scope, rows=None):
 
 def state(opened, brief, fields, link):
     """What the reviewer that continues and the checker of a checked round read: the decision's standing before the round,
-    whether this round gets its first ruling, what that ruling owes, the verdicts behind it, the last ruling, the answers given
+    which gaps hold this round, what that ruling owes, the verdicts behind it, the last ruling, the answers given
     to it, and the reasons a fixer gave for the gaps it left."""
     rows, _ = history(opened, brief)
     key = fields['gate'], fields['scope']
@@ -149,22 +149,29 @@ def state(opened, brief, fields, link):
     digests |= {item['sha256'] for item in mine[index]['verdicts']}
     given = answers(opened)
     before_it = standing(mine[:index], mine[index]['renewed'], given)
-    answered = before_it['ruled'] or before_it['batch']  # After a renewal a fixer still answers the first ruling's gaps.
+    answered = before_it['ruled'] or before_it['batch']  # A fixer may answer after a renewal.
     questions = {item['id']: item for item in found['items'] if item['id'] in found['answered']}
-    return dict(standing=before_it, first=first_ruling(mine[index], mine[:index]), owes=found, answered=answered,
-                reasons=_gap_outcomes(opened, brief, key, answered['rulings'][-1]['sha256'])[-1:] if answered else [],
+    return dict(standing=before_it, holds=gaps_that_hold(mine[index], mine[:index]), owes=found, answered=answered,
+                reasons=_gap_outcomes(opened, brief, key, answered['rulings'][-1]['sha256']) if answered else [],
                 verdicts=[item for row in rows for item in row['verdicts'] if item['sha256'] in digests],
                 ruling=next((row['rulings'][-1] for row in reversed(mine[:index + 1]) if row['rulings']), None),
                 answers=[dict(item, question=questions[item['item']]) for item in given
                          if item['kind'] == 'item' and item['item'] in questions])
 
 
-def reasons_text(outcome, items):
-    """The reasons of one accepted fixer outcome for the gaps it left as they were, for those who judge them."""
+def reasons_text(outcomes, items):
+    """The reasons that accepted fixer outcomes gave for the gaps they left as they were, for those who judge them. The last
+    reason for a gap counts."""
     titles = {item['id']: item['title'] for item in items}
-    rows = '\n\n'.join(f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items())
-    return (f"# Why gaps were left as they are\n\nThe fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
-            f'A reason is a claim: check it against the files.\n\n{rows}\n')
+    last = {identity: outcome for outcome in outcomes for identity in outcome['gap_reasons']}
+    parts = []
+    for outcome in outcomes:
+        rows = [f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items()
+                if last[identity] is outcome]
+        if rows:
+            parts.append(f"The fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
+                         'A reason is a claim: check it against the files.\n\n' + '\n\n'.join(rows))
+    return '# Why gaps were left as they are\n\n' + '\n\n'.join(parts) + '\n'
 
 
 def answers_title(given):
@@ -196,20 +203,19 @@ def _refuse_waiting(found):
 
 
 def admit_round(opened, brief, fields, inputs=None):
-    """Refuse a round of a checked decision at its limit, while a question waits, or before a fixer answered the gaps of
-    its first ruling. inputs: what a review round binds; None for a producing round."""
+    """Refuse a round of a checked decision at its limit, while a question waits, or before a fixer answered the gaps
+    that held its last ruling. inputs: what a review round binds; None for a producing round."""
     if not governed(opened, fields):
         return
     decision = fields['gate'], fields['scope']
     current = before(opened, brief, *decision)
     _require_open(opened, brief, fields, current)
-    needed = inputs is not None and fixer_gaps(current)
-    if needed:
+    claim = _claim(opened, brief, decision, current) if inputs is not None else None
+    if claim:
         from .handoff import retained_inputs
         root = Path(opened['delivery_root'])
-        ruled = retained_inputs(ledger(needed['round'], root, fields), root)['inputs']
-        check_gaps_answered(needed, _gap_outcomes(opened, brief, decision, needed['ruling']),
-                            technical_digest(ruled) != technical_digest(inputs))
+        ruled = retained_inputs(ledger(claim['row']['round'], root, fields), root)['inputs']
+        check_gaps_answered(claim, technical_digest(ruled) != technical_digest(inputs))
 
 
 def _require_open(opened, brief, fields, current):
@@ -221,6 +227,12 @@ def _require_open(opened, brief, fields, current):
     if found:
         _refuse_waiting(found)
     return found
+
+
+def _claim(opened, brief, decision, current):
+    """The gaps a fixer still answers (fixer_gaps): what the next review round waits for, and what a fixer's task offers."""
+    row = current['batch']
+    return fixer_gaps(current, _gap_outcomes(opened, brief, decision, row['rulings'][-1]['sha256'])) if row else None
 
 
 def _gap_outcomes(opened, brief, decision, ruling):
@@ -283,7 +295,8 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
     decision = fields['gate'], fields['scope']
     if 'manifest' not in fields:
         current = before(opened, brief, *decision)
-        check_correction_role(asked(_require_open(opened, brief, fields, current), current)[2], role)
+        found = _require_open(opened, brief, fields, current)
+        check_correction_role(asked(found, _claim(opened, brief, decision, current), role)[2], role)
         return
     found = answer(opened, brief, link, fields)
     if found['answer'] == 'limit':
@@ -368,7 +381,8 @@ def producer_inputs(opened, brief, fields, metadata):
         text += ('\n\n## Gaps the plan review left to the tests\n\nCover each one that is in scope here, or say in your report why '
                  'not.\n\n' + '\n'.join(_row(item) for item in gaps))
     decision = fields['gate'], fields['scope']
-    row, blocks, gaps = asked(latest_answer(opened, brief, *decision), before(opened, brief, *decision))
+    claim = _claim(opened, brief, decision, before(opened, brief, *decision))
+    row, blocks, gaps = asked(latest_answer(opened, brief, *decision), claim, metadata['role'])
     if row is None:
         return text
     ruling = row['rulings'][-1]
@@ -381,6 +395,9 @@ def producer_inputs(opened, brief, fields, metadata):
         text += ('\n\nFor each gap change or add a test that fails for the wrong product it describes. Do not answer that the code '
                  'review will check it. A gap you leave as it is needs its reason: pass it with your submission as gap_reasons, '
                  f"by id ({', '.join(gaps)}). The next ruling judges the reason.")
+        if claim and claim['answered']:
+            text += (' An earlier fixer answered this ruling already: keep the tests that cover these gaps, and give a reason only '
+                     'for one that you leave open.')
     if metadata['role'] == 'fixer' and fields['scope'] != 'plan':
         from ._lane_inputs import shipped_text
         text += f"\n\n{shipped_text('fixer-check')}"

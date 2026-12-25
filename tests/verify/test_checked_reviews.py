@@ -47,11 +47,19 @@ class SyntheticRoundTest(unittest.TestCase):
 
     def test_the_ruling_decides_a_checked_round_whatever_the_verdicts_say(self):
         for state, about, expected in (('LATER', {}, (True, False)), ('BLOCK', {}, (False, True)), ('OWNER', {}, (False, True)),
-                                       ('GAP', {}, (False, True)), ('GAP', dict(ruled=True), (True, False))):
+                                       ('GAP', {}, (False, True)), ('GAP', dict(ruled=True), (True, False)),
+                                       ('GAP', dict(before=True), (True, False))):
             with self.subTest(state=state, about=about):
                 self.write('tests', 'ticket', 'REQUEST_CHANGES')
                 self.rule(state)
                 self.assertEqual(self.judged(**about), expected)
+        # After an approval or a renewal a gap with a data risk still holds, and under rule 1 every gap.
+        for rule, risk, about, expected in ((2, True, dict(before=True), (False, True)), (1, False, dict(before=True), (False, True)),
+                                            (2, True, dict(before=True, ruled=True), (True, False))):
+            self.write('tests', 'ticket', 'REQUEST_CHANGES')
+            self.rule('GAP', data_risk=risk)
+            review = dict(delivery.note(self.path), ruling_rule=rule)
+            self.assertEqual((reviews.approved(review, **about), reviews.rejected(review, **about)), expected)
         for gate, scope, untestable in (('tests', 'ticket', True), ('tests', 'plan', False)):
             self.write(gate, scope, 'REQUEST_CHANGES')
             self.rule('GAP', untestable=untestable)

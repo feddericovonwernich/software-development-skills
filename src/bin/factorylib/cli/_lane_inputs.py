@@ -15,7 +15,7 @@ from ..core import Failure, resource
 from ..delivery.assignment import (
     ANSWERS, CARRIED_GAPS, CHANGES, CHECKER, CLAIMS, GAP_REASONS, LAST_LOOK, OPEN_ITEMS, UNTESTABLE, short_ref,
 )
-from ..delivery.gate import blocking
+from ..delivery.gate import ANY_GAP, NO_GAP, RISKY_GAPS, blocking
 
 _TEXTS = 'skills/software-development/sdlc-orchestrator/references/checked-review/'
 _FINDINGS = '''## Your findings
@@ -83,18 +83,20 @@ def _finding(item):
     return '\n'.join(rows + ([f"  Where: {item['places']}"] if item['places'] else []))
 
 
-def _holds(fields, first):
-    """Whether a gap holds this round, in plain words: the checker is told what GateRound will do (blocking)."""
+def _holds(fields, holds):
+    """Which gaps hold this round, in plain words: the checker is told what GateRound will do (gaps_that_hold)."""
     if fields['gate'] != 'tests' or fields['scope'] == 'plan':
         return ''
-    if first:
-        return ('A GAP holds this round, unless no test could show it. This is the first ruling of this decision, so all missing '
-                'tests are written now, in one batch.\n\n')
-    return ('A GAP does not hold this round: an earlier round of this decision has a ruling already. State every gap all the same. '
-            'It stays open and goes on to the code review. Only a BLOCK or an OWNER item holds this round.\n\n')
+    if holds == ANY_GAP:
+        return 'A GAP holds this round, unless no test could show it. So all missing tests are written now, in one batch.\n\n'
+    which = 'Any other GAP' if holds == RISKY_GAPS else 'A GAP'
+    risky = ('A GAP about private data, security or lost data (data_risk true) holds this round, unless no test could show it. '
+             if holds == RISKY_GAPS else '')
+    return (f'{risky}{which} does not hold this round: an earlier round of this decision has a ruling already. State it all the '
+            'same: it stays open and goes on to the code review. A BLOCK and an OWNER item hold every round.\n\n')
 
 
-def _claims(fields, owes, first):
+def _claims(fields, owes, holds):
     source = 'plan' if fields['gate'] == 'tests' else 'test'
     other = ''
     if owes['carried'] and fields['gate'] == 'tests' and fields['scope'] != 'ticket':
@@ -102,16 +104,16 @@ def _claims(fields, owes, first):
                  f'untestable true and a fix that begins "{UNTESTABLE} the plan puts it in slice-NN" and names that slice. It '
                  'does not hold this one, and the review of that slice gets it again.')
     return (f"# What this ruling owes a state\n\nDecision {fields['gate']}/{fields['scope']}, round {fields['round']}.\n\n"
-            f"{_holds(fields, first)}"
+            f"{_holds(fields, holds)}"
             f"## Findings\n\n{_lines([_finding(item) for item in owes['findings']])}\n\n"
             f"## The list so far\n\n{_lines([_item(item) for item in owes['items']])}\n\n"
             f"## Gaps the {source} review left open\n\n{_lines([_item(item) for item in owes['carried']])}{other}\n")
 
 
 def _open_items(items, standing):
-    """The list a narrow review checks, and what it leaves alone. Gaps are open once, after the decision's first ruling."""
+    """The list a narrow review checks, and what it leaves alone. A gap is open where it held the last ruled round."""
     row = standing['ruled']
-    blocks, gaps = blocking(row['gate'], row['scope'], items, row is standing['batch'])
+    blocks, gaps = blocking(row['gate'], row['scope'], items, standing['holds'] if row is standing['batch'] else NO_GAP)
     live = [item for item in items if item['id'] in {*blocks, *gaps}]
     settled = [item for item in items if item not in live]
     return (f'# Open items\n\n{_lines([_item(item) for item in live])}\n\n'
@@ -182,10 +184,11 @@ def _keep(root, target, name, text, purpose):
 
 
 def _reasons(root, target, state):
-    """The fixer's reasons for the gaps it left, as a source of a lane that judges them, or nothing."""
-    given = [outcome for outcome in state['reasons'] if outcome['gap_reasons']]
-    return [_keep(root, target, GAP_REASONS, _checked.reasons_text(outcome, state['answered']['rulings'][-1]['items']),
-                  'Why the fixer left gaps as they are') for outcome in given]
+    """The fixers' reasons for the gaps they left, as a source of a lane that judges them, or nothing."""
+    if not any(outcome['gap_reasons'] for outcome in state['reasons']):
+        return []
+    text = _checked.reasons_text(state['reasons'], state['answered']['rulings'][-1]['items'])
+    return [_keep(root, target, GAP_REASONS, text, 'Why the fixer left gaps as they are')]
 
 
 def _original(root, path, digest, purpose):
@@ -223,7 +226,7 @@ def instructions(opened, brief, fields, metadata, target):
                                  'Gaps an earlier review left open'))
         return f"\n\n{shipped_text('review-narrow' if ruled else 'review-full')}\n\n{_FINDINGS}"
     metadata['owes'] = _owed(owes)
-    sources.append(_keep(root, target, CLAIMS, _claims(fields, owes, state['first']), 'What this ruling owes a state'))
+    sources.append(_keep(root, target, CLAIMS, _claims(fields, owes, state['holds']), 'What this ruling owes a state'))
     sources += [_original(root, item['outcome'], item['sha256'], f"Verdict of {item['role']}, round {item['number']}")
                 for item in state['verdicts']]
     if state['ruling']:

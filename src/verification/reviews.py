@@ -88,34 +88,36 @@ def _verdicts(review):
     return found if found and all(verdict['status'] == 'COMPLETE' for verdict in found) else []
 
 
-def _blocks(review, items, ruled):
-    gaps = review['gate'] == 'tests' and review['scope'] != 'plan' and not ruled
-    return [entry['id'] for entry in items if entry['state'] in ('BLOCK', 'OWNER')
-            or gaps and entry['state'] == 'GAP' and not entry['untestable']]
+def _blocks(review, items, ruled, before):
+    def holds(entry):
+        if review['gate'] != 'tests' or review['scope'] == 'plan' or entry['state'] != 'GAP' or entry['untestable'] or ruled:
+            return False
+        return not before or review['ruling_rule'] == 1 or entry['data_risk']
+    return [entry['id'] for entry in items if entry['state'] in ('BLOCK', 'OWNER') or holds(entry)]
 
 
-def approved(review, *, ruled=False):
-    """Whether a round's originals approve it. ruled: whether an earlier round of the decision already has a ruling, so
-    that its missing tests had their one chance to block: any of its rounds, or under rule 1 those since its last approval or
-    renewal."""
+def approved(review, *, ruled=False, before=False):
+    """Whether a round's originals approve it. ruled: whether a round of the decision has a ruling since its last approval or
+    renewal, so that no missing test blocks this one. before: whether one has a ruling from before that: then only a gap with
+    a data risk still blocks, or any in a round of rule 1."""
     verdicts = _verdicts(review)
     if not verdicts:
         return False
     if not checked(review):
         return all(verdict['verdict'] == 'APPROVED' for verdict in verdicts)
     _, items = ruling(review)
-    return items is not None and not _blocks(review, items, ruled)
+    return items is not None and not _blocks(review, items, ruled, before)
 
 
-def rejected(review, *, ruled=False):
-    """Whether a round's originals send the work back for a correction."""
+def rejected(review, *, ruled=False, before=False):
+    """Whether a round's originals send the work back for a correction. ruled and before: as approved() takes them."""
     verdicts = _verdicts(review)
     if not verdicts:
         return False
     if not checked(review):
         return any(verdict['verdict'] == 'REQUEST_CHANGES' for verdict in verdicts)
     _, items = ruling(review)
-    return items is not None and bool(_blocks(review, items, ruled))
+    return items is not None and bool(_blocks(review, items, ruled, before))
 
 
 def originals(review):
