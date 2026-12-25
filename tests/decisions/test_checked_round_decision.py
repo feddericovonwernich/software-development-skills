@@ -37,9 +37,9 @@ class History:
         return f'{self.serial:064x}'
 
     def round(self, gate='tests', scope='slice-01', verdicts=('APPROVED', 'APPROVED'), checked=True, renewed=False,
-              findings=()):
+              findings=(), bound=True):
         row = dict(round=f'{gate}/{scope}/{len(self.rows) + 1}', gate=gate, scope=scope, checked=checked, renewed=renewed,
-                   verdicts=[], rulings=[])
+                   verdicts=[], rulings=[], bound=lambda: bound)
         # The CLI asks the whole gate check; here a checked round is approved when its answer says so.
         row['approved'] = lambda: not checked or self.answer(self.rows.index(row))['answer'] == 'approve'
         for role, verdict in zip(SEATS, verdicts):
@@ -68,6 +68,22 @@ class History:
 class CheckedRoundDecisionTest(unittest.TestCase):
     def setUp(self):
         self.history = History()
+
+    def test_a_round_on_old_approvals_ends_where_it_waits_for_a_lane(self):
+        for earlier, ends in ((0, 'outdated'), (4, 'limit')):
+            for verdicts, count in ((('APPROVED', 'APPROVED'), earlier + 1), (('APPROVED', None), earlier + 1), ((None, None), earlier)):
+                with self.subTest(earlier=earlier, verdicts=verdicts):
+                    self.history = History()
+                    for _ in range(earlier):
+                        self.history.round()
+                        self.history.rule(item('T1', 'BLOCK'))
+                    self.history.round(verdicts=verdicts, bound=False)
+                    self.says(ends if count == earlier + 1 else 'outdated', ended=count)
+        # A ruling that needs no lane says what it says.
+        self.history = History()
+        self.history.round(bound=False)
+        self.history.rule(item('T1', 'BLOCK'))
+        self.says('correct', blocks=['T1'])
 
     def says(self, expected, **facts):
         answer = self.history.answer()

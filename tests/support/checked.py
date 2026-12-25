@@ -88,7 +88,7 @@ class ReviewerSeries:
 
 class CheckedFixture(PublishingFixture):
     """A managed ticket on the full path, with its architecture approved. Each decision's rounds count on from 1."""
-    staged = False
+    staged = native = False
 
     def setUp(self):
         super().setUp()
@@ -103,8 +103,15 @@ class CheckedFixture(PublishingFixture):
         self.git('push', '-q', 'origin', 'HEAD:main', cwd=self.worktree)
         f.head = f.commit_summary('Show all run counts, including zero\n')
         f.retain_inputs()
-        self.architecture = f.review('architecture')
         self.numbers, self.attempts, self.producers, self.series = {}, {}, {}, {}
+        self.architecture = self.approved_architecture() if self.native else f.review('architecture')
+
+    def approved_architecture(self, **options):
+        """An approved architecture round whose reviewer has native originals, so that a later one can follow it."""
+        self.evidence = options.get('inputs', self.reviews.final)[1]
+        entry = self.reviews.review('architecture', approve=False, **options)
+        self.both(Path(entry['path']))
+        return entry
 
     def call(self, *args, **expected):
         return self.reviews.factory(*args, **expected)
@@ -242,7 +249,7 @@ class CheckedFixture(PublishingFixture):
         cited = ('--evidence', root / 'cited.json') if self.evidence or verdict == 'BLOCKED' else (
             '--evidence-not-applicable', 'Nothing runs in a plan')
         self.call('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', root / 'body.md',
-                  *cited, '--findings', root / 'findings.json', **expected)
+                  *cited, *(['--findings', root / 'findings.json'] if 'ruling_rule' in metadata(prepared['path']) else []), **expected)
         return prepared if expected or not accept else self.accepted(prepared)
 
     def both(self, path, a='APPROVED', b='APPROVED', found_a=(), found_b=()):

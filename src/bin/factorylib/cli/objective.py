@@ -265,7 +265,7 @@ def review_routes(opened, brief):
         if checked:
             from . import _checked
             if _checked.answer(opened, brief, link, fields)['answer'] != 'staff':
-                continue  # At its limit no seat is staffed; its status says who decides (ADR-051).
+                continue  # At its limit, or outdated, no seat is staffed; its status says who acts (ADR-051).
         if state in ('absent', 'settled'):
             fresh = seats.get('fresh-b')
             # A checked round staffs both seats whatever the first one says (O2).

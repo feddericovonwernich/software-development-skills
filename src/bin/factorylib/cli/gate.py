@@ -280,15 +280,25 @@ def _lane_check(opened):
     return check
 
 
-def verify_predecessors(opened, fields, slot=None, *, preflight=None):
+def binds_current_approvals(opened, fields):
+    """Whether a review lane could still be staffed on this round, by its predecessors alone: a pending retry only waits."""
+    try:
+        verify_predecessors(opened, fields, waits=False)
+    except (Failure, *_INVALID):
+        return False
+    return True
+
+
+def verify_predecessors(opened, fields, slot=None, *, preflight=None, waits=True):
     """Check the active prefix without requiring verdicts for the review being staffed.
 
     With preflight, the round's binding and producer provenance, GateRound's review_preflight must
-    also find the review ready (ADR-018).
+    also find the review ready (ADR-018). Without waits, no pending retry is asked about.
     """
     target = fields['gate'], fields['scope']
     if fields['gate'] in ('architecture', 'final'):
-        _check_dependencies(opened, (), fields, slot)
+        if waits:
+            _check_dependencies(opened, (), fields, slot)
         if preflight is not None:
             renewals = current_rounds(opened, producing=True)[2] if _renewing(opened) else {}
             require_review_ready(opened, preflight, renewals.get(target, ()), (), {})
@@ -301,7 +311,8 @@ def verify_predecessors(opened, fields, slot=None, *, preflight=None):
         keys = [('architecture', 'ticket')]
     else:
         keys = sequence_prefix(sequence(latest, 'full', target, verified, active['staged'], active['docs_required']), target)
-    _check_dependencies(opened, keys, fields, slot)
+    if waits:
+        _check_dependencies(opened, keys, fields, slot)
     _verify_sequence(opened, latest, renewals, keys, verified, 'full', 'full')
     check_predecessor_approvals(fields, verified[keys[-1]])
     if preflight is not None:

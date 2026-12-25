@@ -111,7 +111,9 @@ def unanswered(ruling, answers):
 def round_answer(row, earlier, required, answers):
     """The one answer for a checked round, and the facts it rests on.
 
-    row: the round; earlier: its decision's rounds before it; required: the roles its review mode seats; answers: the
+    row: the round, with bound(), whether it still binds the current approvals of the decisions before it. Where it does
+    not, no lane can be prepared on it: a round that waits for one has ended without approval, `outdated` or at the limit.
+    earlier: its decision's rounds before it; required: the roles its review mode seats; answers: the
     owner's recorded answers. An approving ruling approves although a reviewer asks for changes: the owner decided
     so. A BLOCKED verdict keeps its own route, since it says the review could not be done.
     """
@@ -129,19 +131,27 @@ def round_answer(row, earlier, required, answers):
     def answer(name, **found):
         return dict(facts, answer=name, **found)
 
+    def lane(name, **found):
+        if before['count'] >= allowed:
+            return answer('limit', **found)
+        if row['bound']():
+            return answer(name, **found)
+        over = before['count'] + bool(row['verdicts'])  # As standing() counts it.
+        return answer('limit' if over >= allowed else 'outdated', **dict(found, ended=over))
+
     if missing:
-        return answer('limit' if before['count'] >= allowed else 'staff')
+        return lane('staff')
     if any(item['verdict'] == 'BLOCKED' for item in latest.values()):
         return answer('limit' if ended >= allowed else 'operational', ended=ended)
     if ruling is None:
-        return answer('limit' if before['count'] >= allowed else 'check')
+        return lane('check')
     owner, waiting = unanswered(ruling, answers)
     blocks, gaps = blocking(gate, scope, ruling['items'], before['first'])
     found = dict(blocks=blocks, gaps=gaps, owner=owner, unanswered=waiting, ended=ended)
     if waiting:
         return answer('ask', **found)
     if owner:
-        return answer('check', **found)  # Every question is answered: one more ruling on the same snapshot (P1).
+        return lane('check', **found)  # Every question is answered: one more ruling on the same snapshot (P1).
     if not blocks and not gaps:
         return answer('approve', **found)
     return answer('limit' if ended >= allowed else 'correct', **found)
@@ -160,6 +170,7 @@ def unpinned_limit(row, earlier, answers):
 
 
 _REFUSALS = {
+    'outdated': 'The round no longer binds the current approvals of the decisions before it, so it ended without approval',
     'staff': 'The round still needs the verdict of {missing}',
     'check': 'The round waits for the checker\'s ruling on its two verdicts',
     'operational': 'A reviewer reported BLOCKED: its disposition routes the round',

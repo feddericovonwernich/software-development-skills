@@ -5,6 +5,7 @@ approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
 from ...assignment import CHECKER, REVIEW_SEATS
+from .checked import answer_reason
 from .dispositions import DISPUTE_BOUND, rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
@@ -227,6 +228,10 @@ def review_status(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
                                                                     disputes=0))
+    elif (facts.get('answer') or {}).get('answer') == 'outdated' and not pending:
+        step = _next('new_round', 'coordinator', f"{answer_reason(facts['answer'])}. Get those approved, let a producer check the "
+                     'work against them, and review it in a new round.',
+                     ['round', 'create', record, facts['gate'], str(facts['number'] + 1), '--scope', facts['scope']])
     elif facts['preflight'].get('ready') is None:
         error = facts['preflight'].get('error', {})
         step = _next('reconcile', 'coordinator', f"Cannot check the staged proof: {error.get('message', 'unknown')}",

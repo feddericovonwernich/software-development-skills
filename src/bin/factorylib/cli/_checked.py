@@ -8,7 +8,7 @@ from pathlib import Path
 from ..core import Failure
 from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
-    REVIEWERS, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
+    REVIEWERS, answer_reason, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
     unpinned_limit,
 )
@@ -56,6 +56,7 @@ def _verdicts(link, fields, outcome):
 def history(opened, brief, *, decision=None, checked=None, reports=None):
     """Every full review round of the ticket's checked decisions, or of one of them, in order, and whether a decision was
     renewed after its last round: (rows, renewed). Rounds from before the rule are among them, marked not checked."""
+    from .gate import binds_current_approvals
     from .review import Checked, approval
     checked = checked or Checked()
     root = Path(opened['delivery_root'])
@@ -67,6 +68,9 @@ def history(opened, brief, *, decision=None, checked=None, reports=None):
 
     def approve(link, binding):
         return lambda: approval(link, binding, checked=checked, reports=reports)['approved']
+
+    def bound(fields):
+        return lambda: binds_current_approvals(opened, fields)
     for index, link in enumerate(brief['rounds']):
         fields = checked.ledger(link, root, opened['record'])
         key = keys[link] = fields['gate'], fields['scope']
@@ -74,7 +78,8 @@ def history(opened, brief, *, decision=None, checked=None, reports=None):
                 or decision is not None and key != tuple(decision)):
             continue
         rows.append(dict(round=link, gate=key[0], scope=key[1], checked=is_checked(fields), renewed=renewed(key, index),
-                         approved=approve(link, fields['binding']), **_verdicts(link, fields, checked.outcome)))
+                         approved=approve(link, fields['binding']), bound=bound(fields),
+                         **_verdicts(link, fields, checked.outcome)))
         last[key] = index
     return rows, {key for key in last if renewed(key, len(brief['rounds']))}
 
@@ -272,6 +277,8 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
     if waiting:
         raise Failure('review_unfinished', f"Finish or settle {', '.join(waiting)} first: the checker rules on a closed set "
                                            'of verdicts')
+    if found['answer'] == 'outdated':
+        raise Failure('ruling_not_due', answer_reason(found))
     if found['answer'] != 'check':
         raise Failure('ruling_not_due', 'A checker rules once both verdicts are accepted, neither is BLOCKED, and the round has '
                                         'no ruling, or the owner has answered every question of its last one')

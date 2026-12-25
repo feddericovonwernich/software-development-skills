@@ -10,7 +10,7 @@ from support.checked import CheckedFixture, item, ref
 from support.handoff import digest, metadata
 
 
-class CheckedOrderTest(CheckedFixture):
+class CheckedOrder(CheckedFixture):
     def blockable(self, decision='Count an empty list as zero?'):
         """What the ticket's own block asks: the violation that refuses it, or None."""
         opened = layout('open', str(self.record))
@@ -24,6 +24,8 @@ class CheckedOrderTest(CheckedFixture):
         self.open_review('tests', self.last_inputs, violation=code)
         self.producing('tests', violation=code)
 
+
+class CheckedOrderTest(CheckedOrder):
     def test_a_decision_waits_for_its_prepared_checker(self):
         """A round opened under a running checker let its ruling land late, and its gaps then never blocked."""
         path = self.round_of_tests()
@@ -129,3 +131,54 @@ class CheckedOrderTest(CheckedFixture):
         self.assertIn(waiting['assignment'], step['reason'])
         self.stalled(waiting)
         self.assertIsNone(self.next())
+
+
+class DriftedRoundTest(CheckedOrder):
+    native = True
+
+    def drift(self):
+        """The architecture changes and is approved again, as a newer round: tests/ticket still binds the old approval."""
+        self.call('run', 'route', self.record, '--mode', 'full', '--replay-required', '--reason', 'The contract changed',
+                  '--architecture-drift')
+        self.architecture = self.approved_architecture(number=3, role='fixer', inputs=self.reviews.corrected('design'))
+
+    def answered(self, path):
+        """The checker of this round asked the owner, and the owner answered."""
+        a, _ = self.both(path, a='REQUEST_CHANGES')
+        self.rule(path, [item('T1', 'OWNER', ref(a), why='Does an empty list count as zero?')])
+        self.owner_says(self.ask_item(path, 'T1'))
+
+    def test_a_ruling_that_can_no_longer_come_holds_nothing(self):
+        """After drift the checker was refused on the old approvals, and everything else because the ruling was due."""
+        path = self.round_of_tests()
+        self.answered(path)
+        self.nothing_new('ruling_due')
+        self.drift()
+        self.prepare_lane(path, 'checker', status=1, violation='invalid_gate')
+        self.refused_gate(path, 'invalid_gate')
+        step = self.next()
+        self.assertEqual((step['action'], step['actor'], step['command'][:2]), ('new_round', 'coordinator', ['round', 'create']), step)
+        self.ask_owner(path, '--rounds', '1', status=1, violation='answer_not_due')
+        newer = self.round_of_tests('second', role='fixer')
+        a, _ = self.both(newer)
+        self.assertEqual(self.next()['command'][3], 'checker')
+        # The question went on to the next ruling, with its answer.
+        checker = self.prepare_lane(newer, 'checker')
+        self.rule(newer, prepared=checker, status=1, violation='ruling_incomplete')
+        self.rule(newer, [item('T1', 'CLOSED')], prepared=checker)
+        self.gate(newer)
+
+    def test_a_fifth_round_that_drifted_ends_at_the_limit(self):
+        for number in range(1, 5):
+            self.rejected(f'r{number}')
+        path = self.round_of_tests('r5', role='fixer')
+        self.answered(path)
+        self.nothing_new('ruling_due')
+        self.drift()
+        step = self.next()
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('limit', 'owner', True), step)
+        self.assertIsNone(self.blockable())
+        self.producing('tests', violation='round_limit')
+        self.owner_says(self.ask_owner(path, '--rounds', '1'))
+        self.assertEqual(self.next()['action'], 'new_round')
+        self.round_of_tests('r6', role='fixer')
