@@ -61,9 +61,16 @@ class RulingDecisionTest(unittest.TestCase):
         """A harness that fills in every optional field sends it, although only the last look says what is serious."""
         plain = check_ruling(owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK')])
         self.assertEqual(check_ruling(owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK', serious=False)]), plain)
-        for more in (dict(serious=True), dict(serious=0), dict(serious=[]), dict(severity='')):
+        for more in (dict(serious=True), dict(serious=0), dict(serious=[]), dict(serious=''), dict(severity='')):
             with self.subTest(more=more):
                 self.refused('invalid_ruling', check_ruling, owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK', **more)], says='unknown')
+
+    def test_a_finding_has_no_fields_of_a_ruling(self):
+        for more in (dict(serious=False), dict(untestable=False), dict(steps='')):
+            with self.subTest(more=more):
+                entry = dict(id='F1', mark='later', title='A', why='B', places='c.py:1', data_risk=False)
+                self.assertEqual(len(check_findings('APPROVED', [entry])), 1)
+                self.refused('invalid_findings', check_findings, 'APPROVED', [dict(entry, **more)], says='unknown')
 
     def test_every_finding_and_every_item_gets_a_state(self):
         owed = owes(findings=[(finding_ref(A, 'F1'), False), (finding_ref(B, 'F1'), False)],
