@@ -9,7 +9,7 @@ import json
 
 from ....core import Failure
 from ...assignment import owner_decides
-from .leftovers import leftover_marker, public_text, require_publishable, short_title
+from .leftovers import leftover_marker, owner_answers, public_text, require_publishable, short_title
 
 LOOK_RULE = 1
 _TIME = '%Y-%m-%dT%H:%M:%SZ'
@@ -48,12 +48,14 @@ def _section(entry, marker, roots, home):
 
 def issue_text(issue, entries, marker, merge, roots, home):
     """The issue for these items of one entry of the last look: title, body and each item's section. marker: gives an item its
-    marker; merge: the commit that brought the change to its base, or None."""
+    marker; merge: {reviewed, commit}, the commit that was closed and the one that merged it, each None before that."""
     sections = {entry['item']['id']: _section(entry, marker(entry['item']['id']), roots, home) for entry in entries}
-    seen = f'`{merge}`, where the change was merged.' if merge else 'the branch of a change that is not merged yet.'
+    seen = [f"The review saw this in `{merge['reviewed']}`."] if merge['reviewed'] else []
+    seen.append(f"The change was merged with `{merge['commit']}`, which can hold more than the review saw." if merge['commit'] else
+                'The change is not merged yet.')
     parts = [public_text(issue['what'], roots, home),
              *(f'## {heading}\n\n{public_text(issue[name], roots, home)}' for name, heading in _HEADINGS if issue.get(name)),
-             '## What the review left open', *sections.values(), f'Seen in {seen}']
+             '## What the review left open', *sections.values(), ' '.join(seen)]
     return dict(title=short_title(public_text(issue['title'], roots, home)), body='\n\n'.join(parts) + '\n', sections=sections)
 
 
@@ -75,14 +77,15 @@ def _basis(entry, where, changed):
 def plan_filing(look, found, where, merge, roots, home, marker):
     """The issues still to file, as they would be sent, each with who allows it or why it waits. look: the last look that
     counts; found: its leftovers; where: {repository, public}, or None where the texts become Tech Debt tickets;
-    merge: {commit, changed}, commit None before the merge, changed whether something else than the closed content was merged."""
+    merge: {reviewed, commit, changed}, commit None before the merge, changed whether something else than the closed content was
+    merged."""
     entries, plan = {entry['item']['id']: entry for entry in found}, []
     changed = merge['commit'] if merge['changed'] else None
     for issue in look['issues']:
         left = [entries[name] for name in issue['items'] if entries[name]['end'] is None and entries[name]['goes'] != 'fix']
         if not left:
             continue
-        text = issue_text(issue, left, marker, merge['commit'], roots, home)
+        text = issue_text(issue, left, marker, merge, roots, home)
         waits, bases = None, [_basis(entry, where or dict(repository=None, public=False), changed) for entry in left]
         asked = [entry['item']['id'] for entry, basis in zip(left, bases) if basis is None]
         if asked:
@@ -95,8 +98,17 @@ def plan_filing(look, found, where, merge, roots, home, marker):
                          'the issue and names it in their answer (--goes URL)')
         plan.append(dict(text, items=list(text['sections']), goes={entry['item']['id']: entry['goes'] for entry in left},
                          issue=issue, basis='owner' if set(bases) == {'owner'} else 'permission',
-                         waits=waits))
+                         waits=waits and dict(waits, answers={
+                             name: owner_answers(entries[name]['item'], issue=waits['code'] == 'owner_answer_required',
+                                                 repository=where is not None, changed=bool(changed)) for name in waits['items']})))
     return plan
+
+
+def fixed_binding(merge):
+    """What the owner's word that the merge fixed an item binds: that merge. The reviews saw all else that was merged."""
+    if not merge['changed']:
+        raise Failure('answer_not_due', 'Nothing else was merged than what was closed, so the merge fixed nothing the last look saw')
+    return dict(merged=merge['commit'], differences=merge['differences'])
 
 
 def filing_digest(plan, where, merge):

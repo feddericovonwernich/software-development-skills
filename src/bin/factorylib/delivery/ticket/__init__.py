@@ -67,9 +67,9 @@ from .model import (
     # The confirmed intake a delivery is built from (ADR-046)
     awaits_intake, brief_intake, pending_intake, pinned_intake, require_pinnable, require_pinned_intake, same_planning,
     # What checked reviews leave behind (ADR-051, ADR-052)
-    check_debt_ticket, check_issue, delivery_marker, filing_digest, filing_where, find_leftover, held_items, issue_text, leftover_end,
-    leftover_goes, leftover_marker, leftover_text, leftovers, look_pin, new_look_pin, plan_filing, require_answered, require_end,
-    require_ends, require_finished, require_issue_chosen, require_looked, require_publishable, require_read, require_ruled,
+    check_debt_ticket, check_issue, delivery_marker, filing_digest, filing_where, find_leftover, fixed_binding, held_items, is_fixed, issue_text, leftover_end,
+    leftover_goes, leftover_marker, leftover_text, leftovers, look_pin, new_look_pin, owner_answers, plan_filing, require_answered, require_by_hand, require_end,
+    require_ends, require_finished, require_issue_chosen, require_looked, require_other_ticket, require_publishable, require_read, require_ruled,
     search_since, unfinished, was_sent, with_owner,
 )
 from .runs import delivered, run_tickets

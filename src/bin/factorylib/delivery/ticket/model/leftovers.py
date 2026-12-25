@@ -71,7 +71,9 @@ def leftovers(items, events, answers):
         if event:
             end = dict(kind=event['kind'], at=event['at'])
         if answer and answer['goes'] not in _words(entry) and (end is None or end['kind'] == 'owner'):
-            end = dict(kind='issue' if entry.get('look') and _is_url(answer['goes']) else 'kept', at=answer['goes'])
+            fixed = entry.get('look') and is_fixed(answer['goes'])
+            end = dict(kind='fixed' if fixed else 'issue' if entry.get('look') and _is_issue(answer['goes']) else 'kept',
+                       at=f"{answer['goes']} ({answer['merged']})" if fixed else answer['goes'])
         found.append(dict(entry, end=end, goes=answer and answer['goes'], answer=answer, filed_before=earlier and earlier['at']))
     return found
 
@@ -81,8 +83,20 @@ def _words(entry):
     return ('issue', 'fix') if entry.get('look') else ('issue',)
 
 
-def _is_url(text):
-    return text.startswith('https://')
+def _is_issue(text):
+    return bool(re.fullmatch(r'https://\S+/issues/\d+', text))
+
+
+def is_fixed(goes):
+    """Whether the owner says that the merge fixed the item: 'fixed: ' and how, in their words."""
+    return goes == 'fixed' or goes.startswith('fixed:')
+
+
+def owner_answers(item, *, issue=True, repository=True, changed=False):
+    """The answers that an item of a last look accepts, as the next step prints them. issue: its text may be published;
+    repository: there is one with issues; changed: something else was merged than what was closed."""
+    offered = dict(issue=issue, fix=True, PLACE=owner_decides(item), URL=repository, **{'"fixed: HOW"': changed})
+    return '|'.join(name for name, holds in offered.items() if holds)
 
 
 def require_looked(look):
@@ -92,10 +106,12 @@ def require_looked(look):
 
 
 def require_answered(found):
-    """Refuse a closure while the owner has not said what happens to a serious problem, or wants something fixed first."""
-    fix = [entry['item']['id'] for entry in found if entry['goes'] == 'fix']
+    """Refuse a closure while the owner has not said what happens to a serious problem, or wants something fixed first. Once the
+    closure is made, a corrective ticket is that end."""
+    fix = [entry['item']['id'] for entry in found if entry['goes'] == 'fix' and entry['end'] is None]
     if fix:
-        raise closure_failure(f"The owner wants {', '.join(fix)} fixed now: correct it in the decision that owns the work")
+        raise closure_failure(f"The owner wants {', '.join(fix)} fixed now: correct it in the decision that owns the work. If the ticket "
+                              'was closed before they said so, record its corrective ticket (leftover end RECORD ID --ticket ID)')
     asked = [entry['item']['id'] for entry in found if entry['item'].get('serious') and entry['goes'] is None]
     if asked:
         raise closure_failure(f"{', '.join(asked)}: serious on the finished product, so the owner decides first "
@@ -137,13 +153,19 @@ def find_leftover(found, identity):
     return entry
 
 
+def require_by_hand(entry, kind, closed, following):
+    """Refuse a second way to file for a delivery whose closure asks for a last look: leftover file writes and files its issues.
+    Only a ticket is recorded by hand, once the closure is made. following: the item's next step."""
+    if kind != 'ticket' or not closed:
+        raise Failure('leftover_filed', f"{entry['item']['id']}: the last look writes the issues of this ticket, and leftover file files "
+                                        f'them. A ticket is recorded only once the closure is made. Next: {following}')
+
+
 def require_end(entry, kind):
     """Refuse an end that needs the owner's decision first, or that replaces one."""
     item, end = entry['item'], entry['end']
     if end and end['kind'] != 'owner':
         raise Failure('leftover_ended', f"{item['id']} already has its end: {end['kind']}, {end['at']}")
-    if entry.get('look') and kind != 'ticket':
-        raise Failure('leftover_filed', f"{item['id']} was looked at once more: leftover file writes and files its issue")
     if kind != 'owner' and not (kind == 'ticket' and entry['goes'] == 'fix' and entry.get('look')):
         require_issue_chosen(entry)
 
@@ -161,7 +183,10 @@ def leftover_goes(entry, goes):
     """What the owner's answer to where a leftover goes binds."""
     item, looked = entry['item'], entry.get('look')
     goes = ' '.join((goes or '').split())
-    if not owner_decides(item) and not (looked and (goes in _words(entry) or _is_url(goes))):
+    if looked and is_fixed(goes):
+        if not goes[len('fixed:'):].strip():
+            raise Failure('invalid_answer', "Say how the merge fixed it, in the owner's words: 'fixed: HOW'")
+    elif not owner_decides(item) and not (looked and (goes in _words(entry) or _is_issue(goes))):
         raise Failure('answer_not_due', f"{item['id']} is a real problem: it becomes an issue, or waits with the owner until it is "
                                         'one. No other place ends it')
     if not goes or len(goes) > 300 or not goes.isprintable():
@@ -290,6 +315,13 @@ def check_issue(found, url, marker=''):
         raise Failure('leftover_issue', f"{url} does not hold this item's marker: create the issue with the text of leftover text")
     if found['state'] != 'open':
         raise Failure('leftover_issue', f'{url} is closed. A problem that was fixed needs a later ruling, not a closed issue')
+
+
+def require_other_ticket(identifier, status, own):
+    """An end is work that is still to do, so it is no ticket that ended, and never the one that left the item."""
+    if identifier == own or status in ('Done', 'Cancelled'):
+        why = 'is the ticket that left this item' if identifier == own else f'is {status}'
+        raise Failure('leftover_ticket', f'{identifier} {why}: name a ticket that is still to be worked on')
 
 
 def check_debt_ticket(body, identifier, marker, *, corrective=False):

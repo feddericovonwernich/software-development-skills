@@ -10,8 +10,9 @@ from ..delivery.assignment import FACTORY_ORCHESTRATOR, WORKER, owner_decides
 from ..delivery.gate import open_items, unruled_findings
 from ..delivery.ticket import (
     check_debt_ticket, check_issue, delivery_marker, find_leftover, leftover_end, leftover_goes, leftover_text, leftovers, look_pin,
-    parse_leftover_end, read_brief, require_answered, require_end, require_ends, require_finished, require_issue_chosen,
-    require_looked, require_publishable, require_ruled, unfinished, with_owner,
+    owner_answers, parse_leftover_end, read_brief, require_answered, require_by_hand, require_end, require_ends,
+    require_finished, require_issue_chosen,
+    require_looked, require_other_ticket, require_publishable, require_ruled, unfinished, with_owner,
 )
 from ._permissions import issues_at
 from .round import locked, validate_history
@@ -119,16 +120,19 @@ def _next_filed(record, item, goes):
         return (f"before the ticket is closed, correct it in the decision that owns the work; after it, a corrective ticket: leftover end "
                 f"{record} {item['id']} --ticket ID")
     if owner_decides(item) and goes is None:
-        return f"review answer-request {record} --leftover {item['id']} --goes issue|fix|PLACE|URL"
+        return f"review answer-request {record} --leftover {item['id']} --goes {owner_answers(item)}"
     return f'leftover file {record} --check, once the pull request is merged'
 
 
-def _view(record, entry):
+def _view(record, entry, wanted):
+    """An item, its end and its next step. wanted: this delivery's closure asks for a last look."""
     item, end = entry['item'], entry['end']
     if end and end['kind'] != 'owner':
         following = None
     elif entry.get('look'):
         following = _next_filed(record, item, entry['goes'])
+    elif wanted:
+        following = f'leftover look {record}, once every gate is approved'
     elif owner_decides(item) and entry['goes'] is None:
         following = f"review answer-request {record} --leftover {item['id']} --goes issue|PLACE"
     else:
@@ -140,16 +144,21 @@ def _view(record, entry):
                 next=following)
 
 
+def views(opened, brief):
+    wanted = _last_look.wanted(opened, brief)
+    return [_view(opened['record'], entry, wanted) for entry in found_now(opened, brief)]
+
+
 def view(args):
     opened, brief = _open(args)
-    return dict(leftovers=[_view(opened['record'], entry) for entry in found_now(opened, brief)])
+    return dict(leftovers=views(opened, brief))
 
 
-def _by_hand(opened, brief, identity):
-    """A leftover that somebody files by hand. After a last look the factory files them itself."""
+def _by_hand(opened, brief, identity, kind='issue'):
+    """A leftover that somebody files by hand. For a delivery with a last look the factory files the issues itself."""
     entry = find_leftover(found_now(opened, brief), identity)
-    if entry.get('look'):
-        raise Failure('leftover_filed', f'{identity} was looked at once more: leftover file writes and files its issue')
+    if _last_look.wanted(opened, brief):
+        require_by_hand(entry, kind, bool(_last_look.closed_on(opened, brief)), _view(opened['record'], entry, True)['next'])
     return entry
 
 
@@ -221,7 +230,9 @@ def _ticket(opened, identifier, marker, *, corrective):
     if not corrective and issues_at(Path(opened['worktree'])) is not None:
         raise Failure('leftover_ticket', 'This project has a GitHub repository: file an issue there')
     folder = project_dir(Path(opened['planning_root']), project_of(opened))
-    check_debt_ticket(resolve(folder, component(identifier), 'Ticket ID')[2], identifier, marker, corrective=corrective)
+    _, fields, body = resolve(folder, component(identifier), 'Ticket ID')
+    require_other_ticket(identifier, fields.get('status'), opened['ticket'])
+    check_debt_ticket(body, identifier, marker, corrective=corrective)
     return identifier
 
 
@@ -234,10 +245,10 @@ def end(args):
     root = Path(opened['delivery_root'])
     with locked(Path(opened['record']).parent), locked(root):
         require_recorder(opened, brief)
-        entry = find_leftover(found_now(opened, brief), args.item)
         kind = 'issue' if args.issue else 'ticket' if args.ticket else 'owner'
+        entry = _by_hand(opened, brief, args.item, kind)
         if kind == 'owner' and entry['end']:
-            return _view(opened['record'], entry)
+            return _view(opened['record'], entry, False)
         require_end(entry, kind)
         marker = marker_of(opened, brief)(entry['item']['id'])
         if kind == 'owner':
@@ -246,7 +257,7 @@ def end(args):
             at = _issue(opened, args.issue, marker) if args.issue else _ticket(opened, args.ticket, marker,
                                                                                corrective=entry['goes'] == 'fix')
         record_end(opened, entry, kind, at)
-        return _view(opened['record'], find_leftover(found_now(opened, brief), args.item))
+        return next(shown for shown in views(opened, brief) if shown['id'] == args.item)
 
 
 def look(args):

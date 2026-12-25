@@ -68,13 +68,13 @@ Nothing real is dropped. Closure is refused while a checked round has a finding 
 
 1. `leftover look RECORD` opens a round for one checker. It is no gate, and it counts in no limit. Prepare, launch and accept that checker like the one of a [checked round](#checked-rounds); it gets a budget of its own, which the owner can renew.
 2. Its ruling gives every open item a state and writes the issues for those that stay. It cannot block or ask. An item that is serious on the finished product gets `serious: true`.
-3. The owner decides about each item that is serious, `UNPROVEN`, or about private data, security or lost data. Closure waits for the answer on a serious one (`leftovers_open`); the others can be answered later. While the owner has not answered, the ticket can be blocked with that question. The coordinator asks, in its own session, through the [native ask](../factory-records.md#owner-decisions-through-the-native-ask):
+3. The owner decides about each item that is serious, `UNPROVEN`, or about private data, security or lost data. Closure waits for the answer on a serious one (`invalid_closure`); the others can be answered later. While the owner has not answered, the ticket can be blocked with that question. The coordinator asks, in its own session, through the [native ask](../factory-records.md#owner-decisions-through-the-native-ask):
 
    ```sh
    "$F" --root "$PLANNING" review answer-request "$RECORD" --leftover T3 --goes issue
    ```
 
-   `--goes` takes `issue`; `fix`, to correct it now; the place where the owner keeps it; or the URL of an open issue of this repository that they say covers it. For `fix` before closure, correct the decision that owns the work and renew its gates as for any [test correction](../../skills/software-development/sdlc-orchestrator/workflow.md#test-correction-gate) or drift; after closure, give the ID of a corrective ticket: `leftover end RECORD ID --ticket ID`.
+   `--goes` takes `issue`; `fix`, to correct it now; `PLACE`, where the owner keeps an item they decide about, also in another tracker; or the URL of an open issue of this repository that they say covers it. For `fix` before closure, correct the decision that owns the work and renew its gates as for any [test correction](../../skills/software-development/sdlc-orchestrator/workflow.md#test-correction-gate) or drift; after closure, record a corrective ticket that holds the item's marker: `leftover end RECORD ID --ticket ID`. If the ticket owner has not handed over yet, do that first. The ticket must be another one than this, and neither `Done` nor `Cancelled`.
 4. Then `closure prepare` binds that last look. When the product or an open item changed since, it no longer counts, and closure asks for a new one (`leftover look`).
 
 If the checker has no attempt left, the owner renews its budget, or lets the ticket close [item by item](#close-item-by-item): `review answer-request RECORD --without-last-look`.
@@ -88,10 +88,12 @@ If the checker has no attempt left, the owner renews its budget, or lets the tic
 
 - Read every text for private detail first: the repository may be public. If the factory refuses one, or you find such a detail, leave it with the owner. They file it in their own words and name that issue with `--goes URL`.
 - It needs [`file-issues`](../factory-records.md#the-owners-standing-permissions). Without it, ask once for the ticket; the form shows the titles. The owner's answer `issue` allows exactly that item.
-- **`filing_uncertain`:** GitHub's answer was lost, or it lists too many issues to read them all. Look at the repository's newest issues. If the issue is there, run the same command again later. If it is not, add `--send-again`. Never create one by hand.
-- **Something else was merged** than what was closed: nothing is filed by itself. Ask the owner about each item with `--goes issue`; the form shows the text and the difference.
+- **`filing_stale`:** an issue holds only a part of its items, or the repository changed. What it holds is recorded. Read what is left with `--check`, and file it in another run.
+- **`leftover_issue`:** an issue has an item's marker and another text, for example because somebody edited it. Nothing is filed. Look at it, and ask the owner whether it covers the item (`--goes URL`).
+- **`filing_uncertain`:** GitHub's answer was lost, or it lists too many issues to read them all. Look at the repository's newest issues. If the issue is there, run the same command again later. If it is not, add `--send-again`. Never create one by hand: `leftover text`, `find` and `end --issue` are refused for this ticket (`leftover_filed`).
+- **Something else was merged** than what was closed: nothing is filed by itself. Ask the owner about each item; the form shows the text and the difference. If their merge already fixed it, record that in their words: `--goes "fixed: HOW"`. Without such a difference this answer is refused.
 - **The run ends without the merge:** add `--unmerged` before `schedule release`. The texts then say that the change is not merged yet.
-- **No GitHub repository with issues:** make a Tech Debt ticket of each text, and record it for each of its items with `leftover end RECORD ID --ticket ID`.
+- **No GitHub repository with issues:** make a new Tech Debt ticket of each text, and record it for each of its items with `leftover end RECORD ID --ticket ID`.
 
 The ticket may be `Done` before that, but `schedule release` refuses to end the factory run until each item has its end.
 

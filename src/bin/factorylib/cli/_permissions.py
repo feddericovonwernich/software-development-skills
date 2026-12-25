@@ -6,6 +6,7 @@ import tempfile
 
 from . import _confirmations, _ledger
 from .. import runtime
+from .._layout import layout
 from ..core import Failure
 from ..planning import (
     FILE_ISSUES, file_answer, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
@@ -108,9 +109,20 @@ def issues_at(root):
     return dict(where, **filing_where(where)) if where['issues'] else None
 
 
-def answer(root, slug, action, *, ticket=None, run=None, checkout=None):
-    """Whether the owner allows this action now, read afresh from the ledger and both copies of the record. checkout: the
-    delivery's own, whose repository takes its issues."""
+def delivery_record(root, run, ticket):
+    """Where the delivery of a ticket in this factory run has its record, once there is one."""
+    record = Path(root) / '.sdlc/orchestrations' / run / 'factory' / ticket / 'delivery.json' if run and ticket else None
+    return record if record and record.is_file() else None
+
+
+def filing_checkout(root, run, ticket):
+    """The checkout whose repository takes a ticket's issues: its delivery's, or the planning one while there is none."""
+    record = delivery_record(root, run, ticket)
+    return Path(layout('open', str(record))['worktree'] if record else root)
+
+
+def answer(root, slug, action, *, ticket=None, run=None):
+    """Whether the owner allows this action now, read afresh from the ledger and both copies of the record."""
     root = Path(root)
     events = ledger(root, slug)
     views = [permissions_view(text) for text in ((committed(root, slug), on_disk(root, slug)) if events else
@@ -122,7 +134,7 @@ def answer(root, slug, action, *, ticket=None, run=None, checkout=None):
     grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
     project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
     if action == FILE_ISSUES:
-        where = issues_at(Path(checkout or root))
+        where = issues_at(filing_checkout(root, run, ticket))
         found = file_answer(found, project, grant.get('repository'), state['project'].get('repository'), where)
     else:
         seen = _confirmations.source(root, slug, ticket)
@@ -150,8 +162,7 @@ def pinned(opened, action):
     if not opened['factory_run']:
         found = permission_answer(action, permission_state([]), None, None)
         return found if found['answer'] == 'owner' else dict(found, reason=STANDALONE, next='Ask the user of this conversation')
-    return answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'],
-                  checkout=opened.get('worktree'))
+    return answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'])
 
 
 def project_of(opened):

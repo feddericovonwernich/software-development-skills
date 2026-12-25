@@ -42,10 +42,9 @@ def _filing(root, owner, tickets, names):
     from .leftover import titles_to_file
     places, titles = [], []
     for ticket in tickets or [None]:
-        record = Path(owner['factory_run']).parent / ticket / 'delivery.json' if ticket else None
-        opened = layout('open', str(record)) if record and record.is_file() else None
-        places.append(_permissions.issues_at(Path(opened['worktree'] if opened else root)))
-        titles += titles_to_file(opened) if opened else []
+        record = _permissions.delivery_record(root, owner['run'], ticket)
+        places.append(_permissions.issues_at(_permissions.filing_checkout(root, owner['run'], ticket)))
+        titles += titles_to_file(layout('open', str(record))) if record else []
     if any(filing_where(place) != filing_where(places[0]) for place in places):
         raise Failure('invalid_permissions', 'These tickets file their issues in different repositories: ask for each alone')
     return dict(repository=issue_repository(names, filing_where(places[0])), titles=titles)

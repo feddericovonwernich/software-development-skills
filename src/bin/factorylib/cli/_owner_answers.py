@@ -47,6 +47,10 @@ def _request(path, key):
     return parse_answer_request(raw)
 
 
+def _where(data):
+    return f"{data['repository']}, which is {'public' if data['public'] else 'private'}" if data.get('repository') else 'a Tech Debt ticket'
+
+
 def _form(data, key):
     def row(label, text):
         return f'<p>{label}: {escape(str(text))}</p>'
@@ -56,7 +60,7 @@ def _form(data, key):
         'item': lambda: row('Item', f"{data['item']}, {data['title']}") + row('Question', data['question']) + row('Your answer', data['answer']),
         'leftover': lambda: row('Item', f"{data['item']} [{data['state']}], {data['title']}") + row('What was found', data['question'])
         + row('Where it goes', data['goes']) + ''.join(row('What was merged differs from what was closed', line) for line in data.get('differences', ()))
-        + (row(f"The issue, in {data.get('repository') or 'a Tech Debt ticket'}", data['text'][0]) if data.get('text') else '')
+        + (row(f"The issue, in {_where(data)}", data['text'][0]) if data.get('text') else '')
         + ''.join(f'<p>{escape(line)}</p>' for line in data.get('text', ('', ''))[1].splitlines() if line.strip()),
         'look': lambda: row('The checker of the last look has no attempt left', 'you can renew it instead')
         + row('Your answer', 'close this ticket without it, and give each open item its end one by one'),
@@ -214,8 +218,8 @@ def register(actions):
     action.add_argument('--item', metavar='ID', help='an OWNER item of the last ruling')
     action.add_argument('--answer', type=Path, metavar='FILE', help="the owner's answer to that item, in their words")
     action.add_argument('--leftover', metavar='ID', help='an open item whose place the owner decides')
-    action.add_argument('--goes', metavar='WHERE', help="'issue', the place where the owner keeps it, and after a last look also 'fix' (now) "
-                                                        'or the URL of the issue that covers it')
+    action.add_argument('--goes', metavar='WHERE', help="'issue', the place where the owner keeps it, and after a last look also 'fix' (now), "
+                                                        "the URL of the issue that covers it, or 'fixed: HOW' when something else was merged")
     action.add_argument('--without-last-look', action='store_true', help='let the ticket close without it, once its checker has no attempt left')
     action.set_defaults(handler=request)
     action = actions.add_parser('answer-apply', help="record the owner's answer to a request")

@@ -223,7 +223,9 @@ class CheckedSlicesTest(CheckedFixture):
         self.gate(path)
         self.assertEqual([entry['id'] for entry in self.owed('tests', 'slice-02')['carried']], ['P1'])
         self.assertEqual([entry['id'] for entry in self.leftovers()], ['P1', 'P2'])  # Until that slice covers it.
-        # A leftover of a plan has no commit to name, and can still be written, left with the owner and filed.
+        # In a delivery from before the last look, a leftover of a plan has no commit to name, and can still be written, left with
+        # the owner and filed.
+        self.closes_item_by_item()
         written = self.call('leftover', 'text', self.record, 'P2')
         self.assertIn('The tests review of plan, before anything was built', written['body'])
         self.call('leftover', 'end', self.record, 'P1', '--with-owner')

@@ -51,7 +51,7 @@ The owner decided: "Anything not taken care of should be filed as a GitHub issue
 
 - When every gate is approved and a `GAP`, `LATER` or `UNPROVEN` item is open, `leftover look RECORD` opens a round `last-look/ticket` for one checker: the seat `reviewChecker`, a fresh session, a prerequisite and budget of its own. It is no gate, it counts in no limit and approves nothing.
 - It gives every open item a state. `CLOSED` and `WRONG` need the quoted line that makes the problem impossible, and for a gap the quoted test. "I could not show it" is `UNPROVEN`. A gap whose mistake is really in the product becomes `LATER`. The mark for private data, security or lost data stays on an item that stays.
-- It cannot give `BLOCK` or `OWNER`. An item that is serious on the finished product gets `serious: true`. The owner then says whether it is fixed now, becomes an issue or goes to a place of their own. Closure waits for that answer, and the ticket can stop with the question. "Fix it now" is the owner's word for an ordinary correction of the decision that owns the work. After the ticket is Done it means a corrective ticket, whose ID is the item's end.
+- It cannot give `BLOCK` or `OWNER`. An item that is serious on the finished product gets `serious: true`. The owner then says whether it is fixed now, becomes an issue or goes to a place of their own. Closure waits for that answer, and the ticket can stop with the question. "Fix it now" is the owner's word for an ordinary correction of the decision that owns the work. Once the closure is made it means a corrective ticket, whose ID is the item's end; the handoff waits for that.
 - It writes the issues for the items that stay. Items with one cause or one fix share an issue, and so do small unrelated ones. An item the owner decides about is alone. The ruling is refused unless every item that stays is in exactly one issue.
 - **It counts while the product and the open items are the ones it ruled on.** GateRound owns that question (`delivery/gate/model/last_look.py`). The product is what closure compares: the tests, the code and the documents of the current approvals. After a change it counts for nothing, and a new one is made. Closure binds the last look in its manifest. From then on that one counts, whatever happens to the checkout.
 - `open_items` stays the only answer to "what state has this item": it takes the last look that counts as each item's latest statement.
@@ -62,12 +62,14 @@ TicketDelivery owns which issue may be filed, its text and what it ends (`delive
 
 - `--check` prints the exact texts and one digest over the texts, the repository and the merge. The coordinator reads them for private details and files with `--read DIGEST`. The screen of ADR-051 refuses besides. A text it refuses goes to the owner, who files it in their own words and names the issue (`review answer-request --leftover ID --goes URL`).
 - **The permission `file-issues`** (ADR-045) allows it, for a project or a ticket. It covers only items the owner need not decide about. The grant keeps the repository and whether it was public. For another repository, or one that has become public, the owner is asked again. An owner's answer `issue` keeps the same two facts and allows exactly that item.
-- **One creation at a time**, holding the ticket and the permission: search the issues created since this delivery began for the items' markers; note that a request leaves; create; read the issue back; record the end. An issue ends exactly the items whose whole section, marker included, it holds. Items of the group that it does not hold get an issue of their own, never the whole group again.
+- **One creation at a time**, holding the ticket and the permission: search the issues created since this delivery began for the items' markers; note that a request leaves; create; read the issue back; record the end. An issue ends exactly the items whose whole section, marker included, it holds. When it does not hold all of them, the command stops there: what is left has another text, which is read before it is filed in the next run. An issue that has an item's marker and another text stops it too, and the owner can name that issue. The repository and whether it is public are asked last, after the search. GitHub can still change in the moment between that answer and the request.
 - **When the answer is lost**, the factory searches once more. If the issue is not there, the result is `filing_uncertain`, and nothing is sent again by itself. `--send-again` is the word of a coordinator who looked at the repository, and it searches first too. GitHub's own refusal needs no such word.
-- **When something else was merged than what was closed**, no issue is filed by itself. The owner sees each text and the difference on the form and confirms it for that merge.
+- **When something else was merged than what was closed**, no issue is filed by itself. The owner sees each text and the difference on the form and confirms it for that merge, or says in their own words that the merge fixed the item (`fixed: HOW`). That word names the merge and ends the item without an issue. Without such a difference it is refused: then only a ruling says that something is fixed.
+- **What the base brought meanwhile is no such difference.** The merge can hold changes of others that no review of this ticket saw. Asking the owner after each of these would ask nearly always. So the issue names the commit that was reviewed and, apart from it, the one that merged it.
 - **When the run ends without the merge**, `--unmerged` files first, and the texts say that the change is not merged yet.
 - The ticket can be Done while items have no end. The factory run cannot end before each has one.
-- Without a GitHub repository with issues, the same texts become Tech Debt tickets.
+- Without a GitHub repository with issues, the same texts become Tech Debt tickets. A ticket that ends an item is never the one that left it, and is neither Done nor Cancelled at that time.
+- **It is the only way to file for such a delivery**, also before the last look. Filing by hand would give an issue that the last look does not know.
 
 ### Which deliveries
 
@@ -82,6 +84,7 @@ TicketDelivery owns which issue may be filed, its text and what it ends (`delive
 - **A missing test cannot be serious**, since the product does not have the mistake. If it has, the item is `LATER`.
 - **Steps, expected and actual are required only for an issue about one `LATER` item.** A list of small ones and a missing test have none in common.
 - **For a project, `file-issues` holds for the repository of the planning checkout.** Where the product lives in another one, the owner allows it for the ticket.
+- **A last look does not say whether a test could show a gap** (`untestable`). Only a tests round needs that. In the first measurement every checker set it on an unproven item, and each of these good rulings would have been refused.
 - **A run outside the factory keeps the old way**, since it has no verified answer of its owner.
 
 ## Consequences
@@ -93,4 +96,4 @@ TicketDelivery owns which issue may be filed, its text and what it ends (`delive
 - The repository's owner sees issues written by the factory under their own GitHub login.
 - The factory cannot know every private detail. The coordinator reads the texts, and the digest shows that they were the ones filed, not that they were read well.
 - With more than three thousand issues and pull requests since the delivery began, the search cannot reach its start. Then nothing is filed without `--send-again`.
-- The text of the last look has not been measured with a model yet. `last_look.py` of the [instruction-evals](../.agent/skills/instruction-evals/SKILL.md) does it.
+- The text of the last look was measured with one made-up case, six times on `claude-opus-5-6` (`last_look.py` of the [instruction-evals](../.agent/skills/instruction-evals/SKILL.md)). Every item got the right state and the issues were good. After that the question about `untestable` went away, and one sentence was added: the issue also prints the texts of its items. That sentence is not measured.

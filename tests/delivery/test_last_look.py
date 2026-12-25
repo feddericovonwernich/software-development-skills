@@ -88,6 +88,7 @@ class LastLookTest(LookFixture):
         status = self.next('last-look')
         self.assertEqual((status['action'], status['canBlock']), ('ask', True))
         self.goes('T1', 'fix')
+        self.cli('leftover', 'end', self.record, 'T1', '--ticket', self.another_ticket(''), status=1, violation='leftover_filed')
         self.assertEqual(self.next('last-look')['action'], 'correct')
         self.close_looked(status=1)
         request = self.ask_owner('--leftover', 'T1', '--goes', 'issue')

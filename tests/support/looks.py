@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from support.checked import CheckedFixture, finding, item, ref
-from support.handoff import digest
+from support.handoff import digest, metadata
 
 
 def issue(*items, **changes):
@@ -50,12 +50,23 @@ class LookFixture(CheckedFixture):
         """Close the ticket, hand it over and let the coordinator accept it."""
         self.close_looked()
         self.transition('Done', '--manifest', self.reviews.root / 'closure.json')
+        self.hand_over()
+
+    def hand_over(self, **expected):
         handoff = self.reviews.root / 'handoff.md'
         handoff.write_text('Verified summary counts, including zero.\n')
         with self.as_owner():
-            self.call('assignment', 'submit-ticket', self.record, '--body', handoff)
+            self.call('assignment', 'submit-ticket', self.record, '--body', handoff, **expected)
+        if expected:
+            return
         self.save(self.inspection, *self.inspect)
         self.cli(*self.accept)
+
+    def another_ticket(self, text, status='Draft', identity='DEM-T-009'):
+        """A ticket of the project that holds this text: its ID."""
+        note = self.note.read_text().replace(self.ticket, identity).replace(f'status: {metadata(self.note)["status"]}', f'status: {status}')
+        self.note.with_name(f'{identity}-follow-up.md').write_text(f'{note}\n- Work Type: Tech Debt\n\n{text}')
+        return identity
 
     def merged(self, *permissions):
         """The closed ticket, merged on GitHub."""

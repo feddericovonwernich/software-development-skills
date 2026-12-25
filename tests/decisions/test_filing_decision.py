@@ -11,12 +11,12 @@ from support.refusing import Refusing
 sys.path.insert(0, str(Path(FACTORY).parent))
 from factorylib import planning
 from factorylib.delivery.ticket import (
-    delivery_marker, filing_digest, held_items, leftover_end, leftover_goes, leftovers, look_pin, plan_filing, require_answered,
-    require_end, require_read, search_since, unfinished, was_sent,
+    delivery_marker, filing_digest, fixed_binding, held_items, leftover_end, leftover_goes, leftovers, look_pin, owner_answers, plan_filing, require_answered,
+    require_by_hand, require_end, require_other_ticket, require_read, search_since, unfinished, was_sent,
 )
 
 WHERE = dict(repository='github.com/acme/app', public=False)
-MERGED = dict(commit='m1', changed=False)
+MERGED = dict(reviewed='r1', commit='m1', changed=False)
 OPENED = dict(ticket='DEM-T-001', run='run-1')
 PIN = dict(rule=1, since='2026-12-25T00:30:00Z')
 URL = 'https://github.com/acme/app/issues/7'
@@ -50,7 +50,7 @@ class FilingDecisionTest(Refusing):
 
     def test_the_owners_word_holds_for_the_repository_and_the_merge_they_saw(self):
         """A-M10, O-S6, O-M9."""
-        public, changed = dict(WHERE, public=True), dict(commit='m2', changed=True)
+        public, changed = dict(WHERE, public=True), dict(reviewed='r1', commit='m2', changed=True)
         serious, said = [entry(serious=True)], [answered('issue', **WHERE)]
         self.assertEqual(self.basis(serious, said, where=public), 'owner_answer_required')
         self.assertEqual(self.basis(serious, said, where=dict(WHERE, repository='github.com/acme/other')), 'owner_answer_required')
@@ -65,17 +65,44 @@ class FilingDecisionTest(Refusing):
         self.assertEqual(self.basis([entry()], issues=[secret]), 'credential_outgoing')
         self.assertEqual(leftovers([entry()], [], [answered(URL)])[0]['end'], dict(kind='issue', at=URL))
         self.assertEqual(leftover_goes(entry(), URL)['goes'], URL)
+        # O-L5: the owner keeps their items where they want, also in another tracker.
+        self.assertEqual(leftovers([entry(serious=True)], [], [answered('https://tracker.example/T-3')])[0]['end']['kind'], 'kept')
+        self.refused('answer_not_due', leftover_goes, entry(), 'https://tracker.example/T-3')
         self.refused('answer_not_due', leftover_goes, entry(), 'my own list')  # A real problem still has no other place.
+
+    def test_the_owner_can_say_that_the_merge_fixed_it(self):
+        """O-M1: only when it brought something the last look did not see, and in their words."""
+        changed = dict(reviewed='r1', commit='m2', changed=True, differences=['a.py differs'])
+        self.assertEqual(fixed_binding(changed), dict(merged='m2', differences=['a.py differs']))
+        self.refused('answer_not_due', fixed_binding, MERGED)
+        said = leftover_goes(entry(), 'fixed: it counts zero')['goes']
+        found, = leftovers([entry()], [], [answered(said, merged='m2')])
+        self.assertEqual(found['end'], dict(kind='fixed', at='fixed: it counts zero (m2)'))
+        for goes in ('fixed', 'fixed: '):
+            self.refused('invalid_answer', leftover_goes, entry(), goes)
+
+    def test_only_the_answers_that_an_item_accepts_are_offered(self):
+        """O-M1."""
+        plain, serious = entry()['item'], entry(serious=True)['item']
+        self.assertEqual(owner_answers(plain, changed=True), 'issue|fix|URL|"fixed: HOW"')
+        self.assertEqual(owner_answers(serious), 'issue|fix|PLACE|URL')
+        self.assertEqual(owner_answers(serious, issue=False, repository=False), 'fix|PLACE')
+
+    def test_the_ticket_that_ends_an_item_is_still_to_be_done(self):
+        """A-M6."""
+        require_other_ticket('DEM-T-009', 'Draft', 'DEM-T-001')
+        for wrong in (('DEM-T-001', 'Ready'), ('DEM-T-009', 'Done'), ('DEM-T-009', 'Cancelled')):
+            self.refused('leftover_ticket', require_other_ticket, *wrong, 'DEM-T-001')
 
     def test_the_text_is_for_somebody_who_does_not_know_the_ticket(self):
         said = issue('T1', 'T2', what='See /work/app/a.py and @someone in /home/me/notes')
-        row, = self.plan([entry(), entry('T2', 'GAP', why='No test gives it nothing.')], issues=[said], merge=dict(commit=None, changed=False))
+        row, = self.plan([entry(), entry('T2', 'GAP', why='No test gives it nothing.')], issues=[said], merge=dict(reviewed='r1', commit=None, changed=False))
         for expected in ('See a.py', '## Steps', '## Done when', 'A missing test', 'No test gives it nothing.', 'not merged yet'):
             self.assertIn(expected, row['body'])
         for private in ('/work', '/home', '@someone', OPENED['run'], OPENED['ticket']):
             self.assertNotIn(private, row['body'])
         merged, = self.plan([entry()])
-        self.assertIn('`m1`', merged['body'])
+        self.assertIn('The review saw this in `r1`. The change was merged with `m1`, which can hold more', merged['body'])
 
     def test_an_issue_ends_the_items_whose_marker_and_text_it_holds(self):
         """A-M6, O-M5, A2-M3."""
@@ -128,7 +155,12 @@ class FilingDecisionTest(Refusing):
         fix, = leftovers(serious, [], [answered('fix')])
         self.assertEqual(unfinished([fix]), [fix])
         require_end(fix, 'ticket')
-        self.refused('leftover_filed', require_end, fix, 'issue')
+        done, = leftovers(serious, [leftover_end(fix, 'ticket', 'DEM-T-009', 1)], [answered('fix')])
+        require_answered([done])
+        self.assertEqual(unfinished([done]), [])
+        require_by_hand(fix, 'ticket', True, 'next')
+        for kind, closed in (('issue', True), ('owner', True), ('ticket', False)):
+            self.refused('leftover_filed', require_by_hand, fix, kind, closed, 'next')
         self.refused('owner_answer_required', require_end, leftovers(serious, [], [])[0], 'ticket')
 
     def test_the_pin_says_from_when_an_issue_can_be_its_own(self):
