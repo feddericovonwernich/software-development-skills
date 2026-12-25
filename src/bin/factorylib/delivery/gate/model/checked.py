@@ -8,7 +8,7 @@ from ....core import Failure
 from ...assignment import OPEN_STATES, finding_ref
 
 RULING_RULE = 1
-ANSWERS = ('approve', 'staff', 'check', 'operational', 'correct', 'ask', 'limit')
+ANSWERS = ('approve', 'staff', 'check', 'outdated', 'operational', 'correct', 'ask', 'limit')
 # How many review rounds a decision may end without approval before the owner is asked.
 ROUND_LIMIT = 5
 
@@ -159,13 +159,14 @@ def round_answer(row, earlier, required, answers):
 
 def unpinned_limit(row, earlier, answers):
     """The answer `limit` for a round from before the rule that ends its decision's last allowed round, or None. Everything
-    else about such a round is its two verdicts' to say, but five rounds are five rounds, whoever judged them."""
-    if not any(item['latest'] and item['verdict'] != 'APPROVED' for item in row['verdicts']):
-        return None
+    else about such a round is its two verdicts' to say, but five rounds are five rounds, whoever judged them. One without a
+    rejection can still be approved while it binds the current approvals (round_answer's bound())."""
     found = standing([*earlier, row], False, answers)
     if found['count'] < found['allowed']:
         return None
-    return dict(answer='limit', count=found['count'] - 1, ended=found['count'], allowed=found['allowed'], first=found['first'],
+    if not any(item['latest'] and item['verdict'] != 'APPROVED' for item in row['verdicts']) and row['bound']():
+        return None
+    return dict(answer='limit', count=found['count'] - bool(row['verdicts']), ended=found['count'], allowed=found['allowed'], first=found['first'],
                 missing=[], ruling=None, blocks=[], gaps=[], owner=[], unanswered=[])
 
 
@@ -216,10 +217,19 @@ def check_ruling_finished(found, unfinished):
                                     'which judges the work against the answer')
 
 
+def to_resolve(answer):
+    """What the latest round's ruling asks the next producer to resolve: the ids of its (blocks, gaps). A round that ended as
+    outdated keeps them, since no other ruling comes on it. answer: the round's, or None."""
+    if not answer or answer['answer'] not in ('correct', 'outdated'):
+        return [], []
+    return answer['blocks'], answer['gaps']
+
+
 def check_correction_role(found, role):
     """Refuse an author where the ruling left gaps: only a fixer's accepted outcome answers them (check_gaps_answered)."""
-    if role == 'author' and found and found['answer'] == 'correct' and found['gaps']:
-        raise Failure('fixer_required', f"The ruling left {', '.join(found['gaps'])}: dispatch a fixer, who changes the tests or "
+    _, gaps = to_resolve(found)
+    if role == 'author' and gaps:
+        raise Failure('fixer_required', f"The ruling left {', '.join(gaps)}: dispatch a fixer, who changes the tests or "
                                         'gives a reason for each')
 
 

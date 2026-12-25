@@ -5,7 +5,7 @@ approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
 from ...assignment import CHECKER, REVIEW_SEATS
-from .checked import answer_reason
+from .checked import answer_reason, to_resolve
 from .dispositions import DISPUTE_BOUND, rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
@@ -201,6 +201,21 @@ def unsettled_review(facts, unfinished=()):
     return None
 
 
+def _outdated(facts):
+    """The step of a round that ended because a decision before it changed: a lane that was prepared on it can no longer
+    launch, so it is settled first; then the work goes on in a new round."""
+    lost = next((seat for _, seat in sorted(facts['seats'].items()) if seat.get('state') == 'prepared'), None)
+    if lost:
+        return _next('settle', 'coordinator', f"{answer_reason(facts['answer'])}. {lost['assignment']} can no longer launch: settle "
+                     'its dispatch.', ['dispatch', 'settle', lost['dispatch'], '--authorized', '--never-launched', '--reason', 'REASON'])
+    blocks, gaps = to_resolve(facts['answer'])
+    who = 'a fixer' if gaps else 'the author or a fixer'
+    more = f", resolve {', '.join([*blocks, *gaps])} of its ruling," if blocks or gaps else ''
+    return _next('new_round', 'coordinator', f"{answer_reason(facts['answer'])}. Get those approved, let {who} check the work "
+                 f'against them{more} and review it in a new round.',
+                 ['round', 'create', facts['record'], facts['gate'], str(facts['number'] + 1), '--scope', facts['scope']])
+
+
 def review_status(facts):
     """The review status of one gate decision whose latest round is not approved, and its next action.
 
@@ -228,10 +243,9 @@ def review_status(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
                                                                     disputes=0))
-    elif (facts.get('answer') or {}).get('answer') == 'outdated' and not pending:
-        step = _next('new_round', 'coordinator', f"{answer_reason(facts['answer'])}. Get those approved, let a producer check the "
-                     'work against them, and review it in a new round.',
-                     ['round', 'create', record, facts['gate'], str(facts['number'] + 1), '--scope', facts['scope']])
+    elif (facts.get('answer') or {}).get('answer') == 'outdated' and not {'active', 'submitted'} & {
+            facts['seats'][role]['state'] for role in pending}:
+        step = _outdated(facts)
     elif facts['preflight'].get('ready') is None:
         error = facts['preflight'].get('error', {})
         step = _next('reconcile', 'coordinator', f"Cannot check the staged proof: {error.get('message', 'unknown')}",

@@ -9,12 +9,13 @@ from pathlib import Path
 import sys
 import unittest
 
+from support import ROOT
 from support.cli import FACTORY
 
 sys.path.insert(0, str(Path(FACTORY).parent))
 from factorylib.core import Failure
 from factorylib.delivery.gate import (
-    answer_reason, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps, is_checked, open_items, owed,
+    ANSWERS, answer_reason, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps, is_checked, open_items, owed,
     pins_ruling, round_answer, ruling_route, standing, unruled_findings,
 )
 
@@ -69,6 +70,10 @@ class CheckedRoundDecisionTest(unittest.TestCase):
     def setUp(self):
         self.history = History()
 
+    def test_the_guide_names_every_answer(self):
+        table = (ROOT / 'resources/docs/ticket/reviews.md').read_text().partition('| `answer` |')[2].partition('\n\n')[0]
+        self.assertEqual({row.split('`')[1] for row in table.splitlines() if row.startswith('| `')}, set(ANSWERS))
+
     def test_a_round_on_old_approvals_ends_where_it_waits_for_a_lane(self):
         for earlier, ends in ((0, 'outdated'), (4, 'limit')):
             for verdicts, count in ((('APPROVED', 'APPROVED'), earlier + 1), (('APPROVED', None), earlier + 1), ((None, None), earlier)):
@@ -87,6 +92,7 @@ class CheckedRoundDecisionTest(unittest.TestCase):
 
     def says(self, expected, **facts):
         answer = self.history.answer()
+        self.assertIn(answer['answer'], ANSWERS)
         self.assertEqual({'answer': answer['answer'], **{key: answer[key] for key in facts}}, dict(answer=expected, **facts))
         if expected != 'approve':
             self.assertTrue(answer_reason(answer))

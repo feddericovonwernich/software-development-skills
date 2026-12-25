@@ -10,7 +10,7 @@ from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_
 from ..delivery.gate import (
     REVIEWERS, answer_reason, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
-    unpinned_limit,
+    to_resolve, unpinned_limit,
 )
 
 
@@ -350,18 +350,19 @@ def producer_inputs(opened, brief, fields, metadata):
         text += ('\n\n## Gaps the plan review left to the tests\n\nCover each one that is in scope here, or say in your report why '
                  'not.\n\n' + '\n'.join(_row(item) for item in gaps))
     found = latest_answer(opened, brief, fields['gate'], fields['scope'])
-    if not found or found['answer'] != 'correct':
+    blocks, gaps = to_resolve(found)
+    if not blocks and not gaps:
         return text
     ruling = found['row']['rulings'][-1]
     items = {item['id']: item for item in ruling['items']}
-    metadata['ruling'] = dict(sha256=ruling['sha256'], blocks=found['blocks'], gaps=found['gaps'])
+    metadata['ruling'] = dict(sha256=ruling['sha256'], blocks=blocks, gaps=gaps)
     text += ('\n\n## What the ruling asks for\n\nResolve every item below. Fix each everywhere it occurs, with the smallest change '
              "that does it. Don't add anything nobody asked for. Answer with one line per item.\n\n"
-             + '\n'.join(_row(items[identity]) for identity in [*found['blocks'], *found['gaps']]))
-    if found['gaps']:
+             + '\n'.join(_row(items[identity]) for identity in [*blocks, *gaps]))
+    if gaps:
         text += ('\n\nFor each gap change or add a test that fails for the wrong product it describes. Do not answer that the code '
                  'review will check it. A gap you leave as it is needs its reason: pass it with your submission as gap_reasons, '
-                 f"by id ({', '.join(found['gaps'])}). The next ruling judges the reason.")
+                 f"by id ({', '.join(gaps)}). The next ruling judges the reason.")
     if metadata['role'] == 'fixer' and fields['scope'] != 'plan':
         from ._lane_inputs import shipped_text
         text += f"\n\n{shipped_text('fixer-check')}"

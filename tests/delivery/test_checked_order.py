@@ -6,7 +6,7 @@ from factorylib._layout import layout
 from factorylib.cli import _checked, objective
 from factorylib.core import Failure
 from factorylib.delivery.ticket import read_brief
-from support.checked import CheckedFixture, item, ref
+from support.checked import FIXER_CHECK, CheckedFixture, item, ref
 from support.handoff import digest, metadata
 
 
@@ -142,10 +142,10 @@ class DriftedRoundTest(CheckedOrder):
                   '--architecture-drift')
         self.architecture = self.approved_architecture(number=3, role='fixer', inputs=self.reviews.corrected('design'))
 
-    def answered(self, path):
-        """The checker of this round asked the owner, and the owner answered."""
+    def answered(self, path, *more):
+        """The checker of this round asked the owner, and the owner answered. more: other items of that ruling."""
         a, _ = self.both(path, a='REQUEST_CHANGES')
-        self.rule(path, [item('T1', 'OWNER', ref(a), why='Does an empty list count as zero?')])
+        self.rule(path, [item('T1', 'OWNER', ref(a), why='Does an empty list count as zero?'), *more])
         self.owner_says(self.ask_item(path, 'T1'))
 
     def test_a_ruling_that_can_no_longer_come_holds_nothing(self):
@@ -167,6 +167,52 @@ class DriftedRoundTest(CheckedOrder):
         self.rule(newer, prepared=checker, status=1, violation='ruling_incomplete')
         self.rule(newer, [item('T1', 'CLOSED')], prepared=checker)
         self.gate(newer)
+
+    def test_a_gap_beside_an_answered_question_is_fixed_after_drift(self):
+        """The next round needed a fixer bound to the ruling, and no dispatch bound one: the ticket was stranded."""
+        path = self.round_of_tests()
+        self.answered(path, item('T2', 'GAP'), item('T3', 'BLOCK'))
+        self.drift()
+        self.assertIn('let a fixer check the work against them, resolve T3, T2 of its ruling,', self.next()['reason'])
+        inputs, self.evidence = self.version_of('second')
+        producing = self.producing('tests')
+        self.prepare_lane(producing, 'author', status=1, violation='fixer_required')
+        fixer = self.prepare_lane(producing, 'fixer')
+        fields, text = metadata(Path(fixer['dispatch'])), Path(fixer['dispatch']).read_text()
+        self.assertEqual((fields['ruling']['blocks'], fields['ruling']['gaps']), (['T3'], ['T2']))
+        self.assertLess(text.index('T2 [GAP] Item T2'), text.index(FIXER_CHECK))
+        self.assertNotIn('T1 [OWNER]', text)
+        self.complete(fixer, self.evidence)
+        newer = self.open_review('tests', inputs)
+        self.both(newer)
+        checker = self.prepare_lane(newer, 'checker')
+        self.rule(newer, [item('T1', 'CLOSED')], prepared=checker, status=1, violation='ruling_incomplete')
+        self.rule(newer, [item(name, 'CLOSED') for name in ('T1', 'T2', 'T3')], prepared=checker)
+        self.gate(newer)
+
+    def test_a_lane_prepared_before_drift_is_settled(self):
+        """Status went on asking for its launch, which the old approvals refuse."""
+        path = self.round_of_tests()
+        self.both(path)
+        checker = self.prepare_lane(path, 'checker')
+        self.drift()
+        step = self.next()
+        self.assertEqual((step['action'], step['command'][:3]), ('settle', ['dispatch', 'settle', checker['dispatch']]), step)
+        self.stalled(checker)
+        self.assertEqual(self.next()['action'], 'new_round')
+
+    def test_a_fifth_round_from_before_the_rule_without_a_rejection_goes_on_after_drift(self):
+        """Its one approval counted as an ended round, but nothing said so: neither a new round nor a grant was possible."""
+        for number in range(1, 5):
+            self.before_the_rule(f'r{number}')
+        path, _ = self.before_the_rule('r5', 'APPROVED')
+        self.assertEqual(self.next()['action'], 'prepare', self.next())  # Its other seat can still approve it.
+        self.ask_owner(path, '--rounds', '1', status=1, violation='answer_not_due')
+        self.drift()
+        step = self.next()
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('limit', 'owner', True), step)
+        self.owner_says(self.ask_owner(path, '--rounds', '1'))
+        self.round_of_tests('r6', role='fixer')
 
     def test_a_fifth_round_that_drifted_ends_at_the_limit(self):
         for number in range(1, 5):

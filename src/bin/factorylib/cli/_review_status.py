@@ -6,7 +6,7 @@ from ..core import Failure
 from ..delivery.gate import (
     DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, corrections, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     is_checked, latest_seats, read_disposition, rejecting, rejection_route, review_status, ruling_route, technical_digest,
-    unsettled_review,
+    to_resolve, unsettled_review,
 )
 from ..delivery.assignment import CHECKER, REVIEW_SEATS, require_on_route
 from ..delivery.retry import governed_rows, reset_scope, review_resolution
@@ -200,7 +200,7 @@ def current_route(opened, brief, link, fields, rounds, seats, prerequisites, ans
         if answer['answer'] != 'operational':
             return None, ruling_route(answer, opened['record'], str(link))
     disposition, route = _rejection(opened, brief, link, fields, rounds, seats, prerequisites)
-    if route and _on_route(fields, brief):
+    if _on_route(fields, brief):
         from . import _checked
         limit = _checked.limit_before_rule(opened, brief, link, fields)
         route = ruling_route(limit, opened['record'], str(link)) if limit else route
@@ -220,11 +220,15 @@ def requested_changes(opened, brief, rounds, outcome):
     if not any(item['sha256'] == outcome for item in inputs.get('producers', [])):
         return inputs, []
     seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
-    _, route = current_route(opened, brief, link, fields, rounds[:position + 1], seats, {})
-    if (route or {}).get('ruled'):
+    answer = None
+    if is_checked(fields):
+        from . import _checked
+        answer = _checked.answer(opened, brief, link, fields)
+    _, route = current_route(opened, brief, link, fields, rounds[:position + 1], seats, {}, answer)
+    asked = any(to_resolve(answer))
+    if asked or (route or {}).get('ruled'):
         # The ruling alone authorizes a correction, once: at the limit or while a question waits, nothing does.
-        ruling = latest_seats(fields['assignments'])[CHECKER] if route['action'] == 'correct' else None
-        return inputs, [ruling['outcome_sha256']] if ruling else []
+        return inputs, [latest_seats(fields['assignments'])[CHECKER]['outcome_sha256']] if asked else []
     rejected = [item for item in seats.values() if item['state'] == 'accepted'
                 and item['verdict'] in rejecting(is_checked(fields))]
     return inputs, corrections(route, [
