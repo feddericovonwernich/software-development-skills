@@ -123,6 +123,14 @@ test('a message-only customer still sees the factory\'s own confirmation of an i
     expect(await denied(shown[0])).toBe(true);
   }
   expect(calls[0]!.join(' ')).toContain(`intake confirm-form demo --request ${'a'.repeat(64)}`);
+  const answer = `<form><p>Review request ${'b'.repeat(64)}</p><p>DEM-T-001 / tests/ticket, run local</p></form>`;
+  expect(await denied(answer)).toBe(true);
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    calls.push(args);
+    return { stdout: JSON.stringify({ ok: true, data: { form: answer } }), stderr: '', exited: Promise.resolve(0) };
+  }) as typeof Bun.spawn);
+  expect(await denied(answer)).toBe(false);
+  expect(calls.at(-1)!.join(' ')).toContain(`review answer-form DEM-T-001 --request ${'b'.repeat(64)}`);
   calls.length = 0;
   expect(await denied('Do you confirm this intake?')).toBe(true);
   expect(calls).toEqual([]);

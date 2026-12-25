@@ -9,6 +9,8 @@ export const components = vocabulary.components;
 export const roles = vocabulary.roles;
 export const writerLanes: readonly string[] = vocabulary.writer_lanes;
 export const verdicts = vocabulary.verdicts as Enum;
+export const findingMarks = vocabulary.finding_marks as Enum;
+export const rulingStates = vocabulary.ruling_states as Enum;
 export const dispositions = { ...vocabulary.dispositions, outcome: vocabulary.dispositions.outcome as Enum };
 const records = vocabulary.records;
 const reviewModes: Record<string, string> = vocabulary.review_modes;
@@ -42,6 +44,12 @@ export function laneFor(role: string | undefined, mode: string | undefined) {
   if (role === roles.reviewer) return mode !== undefined && Object.hasOwn(reviewLanes, mode) ? reviewLanes[mode] : undefined;
   return role === roles.planner ? vocabulary.planner_lane : role;
 }
+
+export const reviewMode = new RegExp(`^(${Object.values(reviewModes).join('|')})$`);
+
+// The tool with which a session of this review mode publishes: the checker rules, every other reviewer gives a verdict.
+export const isChecker = (mode: unknown) => mode === reviewModes[vocabulary.checker_lane];
+export const submissionTool = (mode: unknown) => isChecker(mode) ? 'factory_submit_ruling' : 'factory_submit_verdict';
 
 // The review modes a workflow mode expects, comma-separated. Any mode but light reviews in full.
 export function expectedReviewModes(workflowMode: string | undefined) {

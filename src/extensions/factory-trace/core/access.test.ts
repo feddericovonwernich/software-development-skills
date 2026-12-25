@@ -58,6 +58,16 @@ test('native packet reads check current grants, bytes and settlement', () => {
   expect(() => audit.readSource(file)).toThrow('No active');
 });
 
+test('the inputs of one lane reach the checker and the continuing reviewer, never a fresh one', () => {
+  start([grant(file, 'lane_input')]);
+  expect(() => audit.readSource(file)).toThrow('Not a current');
+  expect(read(file)?.block).toBe(true);
+  for (const review_mode of ['checker', 'contextual']) {
+    audit({ ...fresh, review_mode }, policy);
+    expect(audit.readSource(file)).toBe('current');
+  }
+});
+
 test('fresh reads require a positive current grant and matching bytes on every call', () => {
   for (const kind of ['dispatch', 'requirements', 'current_artifact', 'current_evidence', 'lifecycle_policy']) {
     start([grant(file, kind)]);

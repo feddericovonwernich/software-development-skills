@@ -3,7 +3,7 @@
 import { deny, type Host, type HookContext } from './host';
 import { ticketCommand } from './launch';
 import { harnessLabel, ownHarness } from './runtime';
-import { components, roles } from './vocabulary';
+import { components, roles, submissionTool } from './vocabulary';
 
 // Exit when the harness started this seat on another model or without the native tools it needs. Messages
 // name the lane's harness and its launcher; OMP's are unchanged.
@@ -22,7 +22,7 @@ export function installStartupCheck(host: Host, startupModel: string, component:
       : component === components.factory_orchestrator ? ['herdr_ticket_spawn', 'factory_telemetry']
       : !dispatch ? []
       : assignment.assignment_role === roles.reviewer
-        ? ['factory_assignment_context', 'factory_review_source', 'factory_submit_verdict']
+        ? ['factory_assignment_context', 'factory_review_source', submissionTool(assignment.review_mode)]
         : ['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_outcome', 'factory_report_blocker'];
     const active = host.activeTools();
     const missing = required.filter(name => !active.includes(name));
@@ -53,16 +53,18 @@ const ownForms = {
   Retry: ['retry', 'reset-form'],
   Legacy: ['execution', 'legacy-form'],
   Intake: ['intake', 'confirm-form'],
+  Review: ['review', 'answer-form'],
 };
 
 // A message-only customer is asked in the final reply; only the CLI's own forms may ask. The owner's permissions
-// (ADR-045) and confirmed intakes (ADR-046) can be asked for in any run, resets and legacy decisions only where the run exercises them.
+// (ADR-045), confirmed intakes (ADR-046) and answers to a checked review (ADR-051) can be asked for in any run, resets and
+// legacy decisions only where the run exercises them.
 export function installCustomerChannel(host: Host, channel: string) {
   host.on('beforeToolCall', async (event, ctx) => {
     if (event.toolName !== 'ask') return;
     const html = event.input.html;
-    const request = typeof html === 'string' && /^(?:<form><p>)?(Permission|Retry|Legacy|Intake) request ([a-f0-9]{64})(?:<\/p><p>|\n)([\w-]+) \//.exec(html);
-    if (request && (channel === 'message-reset' || ['Permission', 'Intake'].includes(request[1]))) {
+    const request = typeof html === 'string' && /^(?:<form><p>)?(Permission|Retry|Legacy|Intake|Review) request ([a-f0-9]{64})(?:<\/p><p>|\n)([\w-]+) \//.exec(html);
+    if (request && (channel === 'message-reset' || ['Permission', 'Intake', 'Review'].includes(request[1]))) {
       const data = await ticketCommand(ctx.cwd, ...ownForms[request[1] as keyof typeof ownForms], request[3], '--request', request[2])
         .catch(() => undefined);
       // An intake is asked in one or more native asks: a form on OMP, one plain question on Claude Code (ADR-046).

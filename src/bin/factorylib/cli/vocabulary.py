@@ -6,8 +6,8 @@ The factory-trace extension ships this command's data as vocabulary.json:
 """
 from ..core import result
 from ..delivery.assignment import (
-    COMPLETE_DISPOSITION, FACTORY_ORCHESTRATOR, HANDOFF_DISPOSITION, LANES, OUTCOME_DISPOSITIONS, PLANNER,
-    PLANNER_LANE, RECORD_NAMES, REVIEW_MODES, REVIEW_SEATS, REVIEWER, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES,
+    CHECKER, COMPLETE_DISPOSITION, FACTORY_ORCHESTRATOR, HANDOFF_DISPOSITION, LANES, MARKS, OUTCOME_DISPOSITIONS, PLANNER,
+    PLANNER_LANE, RECORD_NAMES, REVIEW_MODES, REVIEW_SEATS, REVIEWER, STATES, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES,
 )
 from ..delivery.gate import VERDICTS
 
@@ -26,6 +26,9 @@ def vocabulary():
         'dispositions': {'outcome': list(OUTCOME_DISPOSITIONS), 'complete': COMPLETE_DISPOSITION,
                          'handoff': HANDOFF_DISPOSITION},
         'verdicts': list(VERDICTS),
+        'checker_lane': CHECKER,
+        'finding_marks': list(MARKS),
+        'ruling_states': list(STATES),
         'records': dict(RECORD_NAMES),
     }
 

@@ -6,7 +6,8 @@ import { workerPrompt } from './retirement';
 import { runProgram } from './cli';
 import { deny, type Host } from './host';
 import { harnessLabel, idleHost, nonDefault, ownHarness, promptAgent, waitForAgent } from './runtime';
-import { components, continuityMarker, executionEvent, isVerdict, launchClaim, launchHost, outcomeFor, receiptPath, roles, settlementPath } from './vocabulary';
+import { components, continuityMarker, executionEvent, isVerdict, launchClaim, launchHost, outcomeFor, receiptPath, roles, settlementPath,
+  submissionTool } from './vocabulary';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -263,7 +264,7 @@ export function installContinuity(host: Host, factory: string, component: string
     const dispatch = contextual && initial ? process.env.SOFTWARE_FACTORY_DISPATCH : initial;
     if (initial && (!dispatch || !prompt || disabled || (continued && !resumed) ||
         prompt !== (contextual ? reviewPrompt({ dispatch, assignment_id: process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID!,
-          attempt: process.env.SOFTWARE_FACTORY_ATTEMPT! }) : workerPrompt(dispatch, reviewer)) ||
+          attempt: process.env.SOFTWARE_FACTORY_ATTEMPT! }) : workerPrompt(dispatch, reviewer, process.env.SOFTWARE_FACTORY_REVIEW_MODE)) ||
         existsSync(outcomeFor(dispatch, reviewer)))) return;
     const session = ctx.session.id(), file = ctx.session.file();
     const final = event.messages?.at(-1);
@@ -305,7 +306,7 @@ export function installContinuity(host: Host, factory: string, component: string
         continued = data.stop_sha256;
         host.wake!(wakeType,
           reviewer
-            ? 'No verdict original or receipt was published. Use factory_submit_verdict for your independent decision on this assignment. Chat is not a verdict. If publication is uncertain, stop and report it.'
+            ? `No verdict original or receipt was published. Use ${submissionTool(process.env.SOFTWARE_FACTORY_REVIEW_MODE)} for your independent decision on this assignment. Chat is not a verdict. If publication is uncertain, stop and report it.`
             : 'The active assignment has no original or receipt. Recheck factory_assignment_context and continue only the same authorized work. ' +
               'Do not replay uncertain effects. Stop for safety, missing authority or resource limits and report the blocker. ' +
               'Publish an eligible original or report NO_PROGRESS with diagnostic evidence. This event grants no new authority.');

@@ -52,6 +52,20 @@
     "REQUEST_CHANGES",
     "BLOCKED"
   ],
+  "checker_lane": "checker",
+  "finding_marks": [
+    "now",
+    "later"
+  ],
+  "ruling_states": [
+    "BLOCK",
+    "GAP",
+    "LATER",
+    "WRONG",
+    "UNPROVEN",
+    "OWNER",
+    "CLOSED"
+  ],
   "records": {
     "outcome": "outcome.md",
     "verdict": "verdict.md",

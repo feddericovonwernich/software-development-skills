@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { runProgram } from './cli';
 import type { Host } from './host';
-import { dispositions, roles, verdicts, writerLanes } from './vocabulary';
+import { dispositions, findingMarks, isChecker, roles, rulingStates, verdicts, writerLanes } from './vocabulary';
 
 export function installWorkerTools(host: Host, factory: string, role: unknown, activeDispatch: () => string | undefined,
   submitted?: (path: string, digest: string) => void, readSource?: (path: string) => string) {
@@ -21,6 +21,7 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
   }
   const reviewer = role === roles.reviewer;
   const fresh = reviewer && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
+  const checker = reviewer && isChecker(process.env.SOFTWARE_FACTORY_REVIEW_MODE);
   if (!reviewer && ![...writerLanes, roles.planner].includes(String(role))) throw new Error('Invalid worker role');
   const z = host.zod;
   const file = z.string().min(1).regex(/^[^-]/);
@@ -33,11 +34,26 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
     evidence_refs: refs.min(1).optional(),
   };
 
-  async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string, content?: string) {
+  // What a checked round reads apart from the prose (ADR-051); the CLI checks it and says which entry is wrong.
+  const text = z.string().regex(/\S/);
+  const findings = z.array(z.object({ id: text, mark: z.enum(findingMarks), title: text, why: text, places: z.string(),
+    data_risk: z.boolean() }).strict()).optional()
+    .describe('Every problem you found, once, with your own ids (F1, F2). Only in a round whose dispatch asks for findings.');
+  const items = z.array(z.object({ id: text, state: z.enum(rulingStates), title: text, why: text, places: z.string(), fix: z.string(),
+    from: z.array(text), data_risk: z.boolean(), untestable: z.boolean(), rule: z.string().optional(), steps: z.string().optional(),
+    expected: z.string().optional(), actual: z.string().optional(), impact: z.string().optional() }).strict());
+
+  async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string, content?: string,
+    listed?: { flag: string; entries: unknown[] }) {
     const dispatch = activeDispatch();
     if (!dispatch || dispatch !== process.env.SOFTWARE_FACTORY_DISPATCH) throw new Error('No active pinned worker dispatch');
     const dir = body === undefined && content === undefined ? undefined : mkdtempSync(join(tmpdir(), 'factory-body-'));
     try {
+      if (dir && listed) {
+        const path = join(dir, 'entries.json');
+        writeFileSync(path, JSON.stringify(listed.entries), { mode: 0o600 });
+        args.push(listed.flag, path);
+      }
       if (dir && content !== undefined) {
         const path = join(dir, 'evidence.md');
         writeFileSync(path, content, { mode: 0o600 });
@@ -48,7 +64,8 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
         writeFileSync(path, body, { mode: 0o600 });
         args.push('--body', path);
       }
-      const group = action === 'verdict' ? 'artifact' : 'assignment';
+      const published = action === 'verdict' || action === 'ruling';
+      const group = published ? 'artifact' : 'assignment';
       // Bun otherwise inherits the host's startup dispatch even on a resumed review.
       const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, group, action, dispatch, ...args],
         { cwd, signal, env: { ...process.env } });
@@ -77,7 +94,7 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
         }
         return { content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }] };
       }
-      if (action === 'complete' || action === 'block' || action === 'verdict') {
+      if (action === 'complete' || action === 'block' || published) {
         submitted?.(response.data.outcome, response.data.sha256);
       }
       return { content: [{ type: 'text' as const, text: stdout.trim() }] };
@@ -102,7 +119,7 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
       return { content: [{ type: 'text' as const, text }] };
     },
   });
-  if (!fresh) host.registerTool({
+  if (!fresh && !checker) host.registerTool({
     name: 'factory_capture_evidence', label: 'Capture assignment evidence',
     description: 'Retain an existing file (evidence), such as a check\'s output file, or authored text (content, never execution proof) for this assignment and return its reference.',
     parameters: z.object({ evidence: file.optional(), content: z.string().regex(/\S/).optional() }).strict()
@@ -124,15 +141,23 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
     });
   }
   const verdict = z.enum(verdicts);
-  if (fresh) {
+  const listed = (entries?: unknown[]) => entries && { flag: '--findings', entries };
+  if (checker) {
+    host.registerTool({
+      name: 'factory_submit_ruling', label: 'Submit ruling',
+      description: 'Give every claim your assignment lists one state, in items. from names the findings an item decides, as your assignment writes them. Restate an open item under its own id. body is a short summary.',
+      parameters: z.object({ body: submission.body, items }).strict(),
+      execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'ruling', [], params.body, undefined, { flag: '--items', entries: params.items }),
+    });
+  } else if (fresh) {
     host.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
       description: 'Cite current_evidence IDs in evidence_refs. Use [] for a blocker without evidence, or for an architecture or test plan exception explained in evidence_not_applicable. Otherwise set that field to an empty string.',
-      parameters: z.object({ body: submission.body, verdict, evidence_refs: refs, evidence_not_applicable: z.string() }).strict(),
+      parameters: z.object({ body: submission.body, verdict, evidence_refs: refs, evidence_not_applicable: z.string(), findings }).strict(),
       execute: (params, ctx) => {
         const args = evidence({ evidence_refs: params.evidence_refs.length ? params.evidence_refs : undefined,
           evidence_not_applicable: params.evidence_not_applicable });
-        return run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...args], params.body);
+        return run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...args], params.body, undefined, listed(params.findings));
       },
     });
   } else if (reviewer) {
@@ -140,23 +165,26 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
       name: 'factory_submit_verdict', label: 'Submit review verdict',
       description: 'Cite current_evidence IDs in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body.',
       parameters: z.object({ ...submission, verdict,
-        evidence_not_applicable: z.string().min(1).optional() }).strict(),
-      execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),
+        evidence_not_applicable: z.string().min(1).optional(), findings }).strict(),
+      execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content,
+        listed(params.findings)),
     });
   } else {
-    const text = z.string().regex(/\S/);
     host.registerTool({
       name: 'factory_submit_outcome', label: 'Submit assignment outcome',
       description: 'For checkpoints retain fresh execution output from scratch_dir, separate from supporting source. When the assignment binds a check, only a run through factory_run_check proves it; the factory attaches that run. Keep working on continuation_required. PARTIAL needs verified changes and a specific handoff; NO_PROGRESS needs diagnostic evidence. Use factory_report_blocker for safety stops.',
       parameters: z.object({ ...submission, disposition: z.enum(dispositions.outcome).optional(),
         handoff: z.object({ category: z.enum(['dependency_repair', 'resource_limit', 'authorized_pause']),
           reason: text }).strict().optional(),
+        gap_reasons: z.record(z.string(), text).optional()
+          .describe('Only when your assignment names gaps: the reason of each gap you left as it is, by its id.'),
       }).strict().refine(p => !p.handoff || p.disposition === dispositions.handoff, `Handoff requires ${dispositions.handoff}`),
       execute(params, ctx) {
         const args = evidence(params);
         if (params.handoff) args.unshift('--handoff', JSON.stringify(params.handoff));
         if (!params.disposition || params.disposition === dispositions.complete) {
           if (!args.length && !params.evidence_content) throw new Error('Completion requires evidence');
+          if (params.gap_reasons) args.unshift('--gap-reasons', JSON.stringify(params.gap_reasons));
           return run(ctx.cwd, ctx.signal, 'complete', args, params.body, params.evidence_content);
         }
         return run(ctx.cwd, ctx.signal, 'block', ['--disposition', params.disposition, ...args], params.body, params.evidence_content);

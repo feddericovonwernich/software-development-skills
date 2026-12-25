@@ -32,6 +32,8 @@ const inputs: Record<string, Record<string, unknown>[]> = {
   factory_run_check: [{}, { now: true }],
   factory_report_blocker: [{ body: 'Blocked', impediment: { category: 'environment', operation: 'o', observation: 'b', impact: 'i', resolution: 'r' } }, { body: '' }],
   factory_submit_verdict: [{ body: 'Looks right', verdict: 'APPROVED', evidence_refs: ['notes.md'] }, { verdict: 'APPROVED' }],
+  factory_submit_ruling: [{ body: 'One blocks', items: [{ id: 'T1', state: 'WRONG', title: 't', why: 'w', places: 'a.py:1', fix: '', from: ['ab:F1'],
+    data_risk: false, untestable: false }] }, { body: 'One blocks' }],
   factory_bind_delivery: [{ record: '/runs/r/delivery.json' }, { record: 'relative' }],
   factory_telemetry: [{ kind: 'review_pair', record: '{}' }, { kind: 'invented', record: '{}' }],
   factory_resume_ticket: [{ dispatch: '/runs/r/ticket.md' }, { dispatch: 'x', more: 1 }],
@@ -48,6 +50,7 @@ function components(cwd: string): Record<string, Record<string, string>> {
   return {
     author: { ...worker, SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'author' },
     reviewer: { ...worker, SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'reviewer' },
+    checker: { ...worker, SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'reviewer', SOFTWARE_FACTORY_REVIEW_MODE: 'checker' },
     factory: { SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator', SOFTWARE_FACTORY_RUN_ID: 'run-1' },
     ticket: { SOFTWARE_FACTORY_COMPONENT: 'ticket_orchestrator', SOFTWARE_FACTORY_RUN_ID: 'run-1',
       SOFTWARE_FACTORY_TICKET_ID: 'T-1', SOFTWARE_FACTORY_DELIVERY_RECORD: '/runs/r/delivery.json' },
@@ -113,7 +116,7 @@ async function throughClaude(cwd: string) {
   } };
 }
 
-for (const component of ['author', 'reviewer', 'factory', 'ticket']) {
+for (const component of ['author', 'reviewer', 'checker', 'factory', 'ticket']) {
   for (const refuse of [false, true]) {
     test(`${component} tools make the same calls through MCP as through OMP${refuse ? ', and get the same CLI refusals' : ''}`, async () => {
       const cwd = mkdtempSync(join(tmpdir(), 'claude-parity-'));

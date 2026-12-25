@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import type { Host } from './host';
 import { idleHost, waitForAgent } from './runtime';
-import { components, laneFor, launchClaim, outcomeFor, receiptPath, roles, settlementPath, writerLanes } from './vocabulary';
+import { components, isChecker, laneFor, launchClaim, outcomeFor, receiptPath, roles, settlementPath, writerLanes } from './vocabulary';
 
 function read(path: string) {
   if (realpathSync(path) !== path || !lstatSync(path).isFile()) throw new Error('Unsafe worker record');
@@ -11,8 +11,10 @@ function read(path: string) {
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
 
-export function workerPrompt(dispatch: string, reviewer: boolean) {
-  const task = reviewer
+export function workerPrompt(dispatch: string, reviewer: boolean, mode?: string) {
+  const task = isChecker(mode)
+    ? 'Rule on the assigned packet only. Submit one state for every claim with factory_submit_ruling.'
+    : reviewer
     ? 'Review only the assigned packet. Submit your decision with factory_submit_verdict.'
     : 'It returns your task: carry it out, then use factory_submit_outcome, or factory_report_blocker if you cannot.';
   return `Call factory_assignment_context for ${dispatch}. ${task} Reply only with the assigned outcome path and status.`;
@@ -61,7 +63,7 @@ export function installRetirement(host: Host, dispatch: string) {
   host.on('beforeAgentStart', (event, ctx) => {
     if (disabled) return;
     if (!file || prompted || event.reason !== 'prompt' || event.images?.length ||
-        event.prompt !== workerPrompt(dispatch, reviewer)) return disable();
+        event.prompt !== workerPrompt(dispatch, reviewer, mode)) return disable();
     // Observe only; never consume or send terminal input.
     ctx.ui.onTerminalInput!(() => { disable(); return undefined; });
     prompted = true;
