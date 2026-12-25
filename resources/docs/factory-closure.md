@@ -16,7 +16,7 @@ factory --root WORKTREE closure prepare RECORD --body FINDINGS \
 
 The CLI derives the approved route, current decisions, reviewed revisions, slice proofs, renewal history and report identity. It verifies the selected evidence and publishes an immutable manifest and matching report. Reuse the returned `manifest` path for `closure check` and the separately authorized Done transition. Repeating the same submission returns the original. Do not mark an unrun check passed or manufacture RED for missing setup.
 
-When a review of the ticket was a [checked round](ticket/reviews.md#checked-rounds), closure also refuses while something it found has no ruling, still blocks, waits for the owner's answer or has no [end](ticket/reviews.md#leftovers).
+When a review of the ticket was a [checked round](ticket/reviews.md#checked-rounds), closure also refuses while something it found has no ruling, still blocks or waits for the owner's answer. If the reviews left items open, it needs a [last look](ticket/reviews.md#leftovers) at the finished product that still counts, and binds it as `last_look: {round, sha256}`. A delivery from before the last look needs an [end](ticket/reviews.md#close-item-by-item) for each item instead.
 
 When the factory took [decisions itself](../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself), closure binds each ADR and the report lists it. It refuses a decision recorded, replaced or withdrawn after the last review was opened, and one whose ADR is not in the reviewed change, is not `Accepted`, or lacks its context, decision, a rejected alternative or a negative consequence.
 

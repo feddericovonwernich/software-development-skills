@@ -6,6 +6,8 @@ Accepted
 
 Changes [ADR-011](ADR-011-a-gate-round-has-one-approval.md) for the rounds named below: approval still has one owner, but there it no longer means that both reviewers approve.
 
+Changed by [ADR-052](ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md): in a delivery created since, one last look at the finished product takes the place of an end for each item at closure, and the factory files the issues. What this record says about leftovers holds for older deliveries, and where the owner lets a ticket close without that look.
+
 ## Date
 
 2026-12-24
