@@ -105,11 +105,13 @@ With the shipped texts, different models wrote the fixes, all from the same firs
 | gpt-6.1-terra, with it | 12 | 24 | 0 | 33K tokens |
 | claude-sonnet-5-6, with it | 12 | 24 | 0 | 232K tokens |
 
-The problems were tests that refuse a correct product: wrong counts or order, fixtures that ran out of answers, a missing import. Each cost another review round.
+The problems were tests that refuse a correct product: wrong counts or order, fixtures that ran out of answers, a missing import. They cost more review rounds.
 
 - **The `worker` seat becomes `openai-codex/gpt-6.1-terra`.** It brought in no problem and wrote the least.
 - **A fixer who corrects a tests or code ruling is told to go through its tests once more with a correct product in mind** (`references/checked-review/fixer-check.md`). A plan has no tests, so its fixer does not get the paragraph.
 - **Reviewer B stays on Terra, so the writer and Reviewer B share a model**, and may miss the same things. Accepted, because Reviewer B is always a fresh session, Reviewer A is from another family, the checker runs on Opus, and the measured loops ended with correct results. It is to be decided again if real tickets show problems in the workers' output that Reviewer B passes and Reviewer A, the checker or a later gate finds, or if another model writes fixes as good for a similar price.
+
+The 9 loops of gpt-6-luna with the paragraph leave out the plan cases, so their rounds compare only with the 29 of the same loops without it.
 
 Not known: the projects were small and made up, and each loop ran once. Only fixes were measured, while the seat also writes first versions and verifies. The measured fixers could not run anything, and were also told to read their changed files in full before the paragraph, which the shipped task does not say.
 
