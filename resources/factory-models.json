@@ -4,7 +4,7 @@
   "architecture": "openai-codex/gpt-6.2-sol",
   "architectureReviewerA": {"harness": "claude", "model": "claude-opus-5-5"},
   "architectureReviewerB": "openai-codex/gpt-6.2-sol",
-  "worker": "openai-codex/gpt-6-luna",
+  "worker": "openai-codex/gpt-6.1-terra",
   "reviewerA": {"harness": "claude", "model": "claude-sonnet-5-5"},
   "reviewerB": "openai-codex/gpt-6.1-terra",
   "reviewChecker": {"harness": "claude", "model": "claude-opus-5-6"},

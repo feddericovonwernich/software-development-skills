@@ -6,7 +6,7 @@ Accepted
 
 Supersedes in part [ADR-032](ADR-032-live-verification-puts-any-seat-on-either-harness.md): its "Scenarios that install their own historical build ... refuse `--models`". Builds [ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)'s per-review-seat extension point, and amends its single `retryUpgradeModel` id.
 
-Amended by [ADR-051](ADR-051-a-checker-decides-what-blocks-a-review.md): the Claude Code entry of the shipped `retryUpgradeModel` is now `claude-opus-5-6`, the checker's own model, so that an authorized retry of the checker keeps its model instead of moving it to an older one. The table below is the map as this decision shipped it.
+Amended by [ADR-051](ADR-051-a-checker-decides-what-blocks-a-review.md): the Claude Code entry of the shipped `retryUpgradeModel` is now `claude-opus-5-6`, the checker's own model, so that an authorized retry of the checker keeps its model instead of moving it to an older one. The `worker` seat is now `openai-codex/gpt-6.1-terra`, so outside the architecture gate Reviewer B runs the authors' own model; [ADR-051](ADR-051-a-checker-decides-what-blocks-a-review.md#who-writes-the-fixes) says why. Reviewer A is still from another family than both. The table below is the map as this decision shipped it.
 
 ## Date
 

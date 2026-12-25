@@ -4,7 +4,7 @@ Every factory lane runs on OMP or on Claude Code, chosen per seat of the model m
 
 ## The model map
 
-Factory startup models are versioned in [`resources/factory-models.json`](../resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The map has ten entries; the file itself holds the defaults. Each review pair spans two model families, and Reviewer A is never from the authors' family:
+Factory startup models are versioned in [`resources/factory-models.json`](../resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The map has ten entries; the file itself holds the defaults. Each review pair spans two model families, and Reviewer A is never from the authors' family. Outside the architecture gate, Reviewer B runs the workers' own model by default, in a fresh session ([why](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md#who-writes-the-fixes)):
 
 | Entry | Runs | Default |
 |---|---|---|
@@ -13,7 +13,7 @@ Factory startup models are versioned in [`resources/factory-models.json`](../res
 | `architecture` | The architect, and the architect who revises after drift | OMP `openai-codex/gpt-6.2-sol` |
 | `architectureReviewerA` | Contextual Reviewer A of the architecture gate, and its single reviewer on light | Claude Code `claude-opus-5-5` |
 | `architectureReviewerB` | Fresh Reviewer B of the architecture gate | OMP `openai-codex/gpt-6.2-sol` |
-| `worker` | Every other author, fixer and verifier (tests, code, documentation, final) | OMP `openai-codex/gpt-6-luna` |
+| `worker` | Every other author, fixer and verifier (tests, code, documentation, final) | OMP `openai-codex/gpt-6.1-terra` |
 | `reviewerA` | Contextual Reviewer A of every other gate, and the single reviewer on light | Claude Code `claude-sonnet-5-5` |
 | `reviewerB` | Fresh Reviewer B of every other gate | OMP `openai-codex/gpt-6.1-terra` |
 | `reviewChecker` | The checker that decides what blocks a test plan, tests or code round of a factory run, always a fresh session ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)) | Claude Code `claude-opus-5-6` |

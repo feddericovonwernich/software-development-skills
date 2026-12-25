@@ -51,7 +51,7 @@ The owner decided four things before the design:
 
 ### One answer, one owner
 
-"May this round advance, and if not, who acts next?" belongs to GateRound, inside `check_round`. It gives one of `approve`, `staff`, `check`, `operational`, `correct`, `ask` and `limit` (`delivery/gate/model/checked.py`). The review status, corrections, retained verification, blockage, `round create`, dispatch and closure take that answer.
+"May this round advance, and if not, who acts next?" belongs to GateRound, inside `check_round`. It gives one of `approve`, `staff`, `check`, `outdated`, `operational`, `correct`, `ask` and `limit` (`delivery/gate/model/checked.py`). The review status, corrections, retained verification, blockage, `round create`, dispatch and closure take that answer.
 
 Checked decisions are `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slice-NN` and `code/ticket` on the full path of a factory run. The round carries `ruling_rule: 1`. A standalone delivery stays as it was, since it has no journal and so no verified answer of its owner.
 
@@ -93,6 +93,25 @@ TicketDelivery owns that nothing is lost (`delivery/ticket/model/leftovers.py`).
 ## Results
 
 Measured before the change with made-up cases and with copies of real reviews, on the models of the seats: 12 loops of 24 rounds in which Reviewer B stayed fresh. The gate passed in all of them. In every round that was approved, Reviewer B still asked for changes, so without the checker none would have ended there. Not measured: Reviewer A continuing one session across rounds, which the factory does and the tests did not, and the states `OWNER` and `CLOSED` in a long series. The texts that ship are the measured ones with three changes: the names of the files a dispatch really has, no next step for the code checker, since the factory names it, and one sentence that keeps `OWNER` for a question the decision cannot advance without. The sentence about a plan's gap of another slice, the one about the fixer's reasons and the closing text of a checked review were added after these measurements. The first real ticket is to be read by a person, every `WRONG` and `UNPROVEN` item included.
+
+## Who writes the fixes
+
+With the shipped texts, different models wrote the fixes, all from the same first rounds of made-up projects. The result of every loop was proven by running the products and broken versions of them:
+
+| Fixer | Loops | Rounds | Problems its fixes brought in | Fixer's output |
+|---|---|---|---|---|
+| gpt-6-luna, texts as they were | 12 | 36 | 15 | 120K tokens |
+| gpt-6-luna, with the paragraph below | 9 | 24 (without it 29) | 9 | 83K tokens |
+| gpt-6.1-terra, with it | 12 | 24 | 0 | 33K tokens |
+| claude-sonnet-5-6, with it | 12 | 24 | 0 | 232K tokens |
+
+The problems were tests that refuse a correct product: wrong counts or order, fixtures that ran out of answers, a missing import. Each cost another review round.
+
+- **The `worker` seat becomes `openai-codex/gpt-6.1-terra`.** It brought in no problem and wrote the least.
+- **A fixer who corrects a tests or code ruling is told to go through its tests once more with a correct product in mind** (`references/checked-review/fixer-check.md`). A plan has no tests, so its fixer does not get the paragraph.
+- **Reviewer B stays on Terra, so the writer and Reviewer B share a model**, and may miss the same things. Accepted, because Reviewer B is always a fresh session, Reviewer A is from another family, the checker runs on Opus, and the measured loops ended with correct results. It is to be decided again if real tickets show problems in the workers' output that Reviewer B passes and Reviewer A, the checker or a later gate finds, or if another model writes fixes as good for a similar price.
+
+Not known: the projects were small and made up, and each loop ran once. Only fixes were measured, while the seat also writes first versions and verifies. The measured fixers could not run anything, and were also told to read their changed files in full before the paragraph, which the shipped task does not say.
 
 ## Consequences
 
