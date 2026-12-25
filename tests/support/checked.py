@@ -255,8 +255,9 @@ class CheckedFixture(PublishingFixture):
         (root / 'cited.json').write_text(json.dumps([self.evidence] if verdict != 'BLOCKED' and self.evidence else []))
         cited = ('--evidence', root / 'cited.json') if self.evidence or verdict == 'BLOCKED' else (
             '--evidence-not-applicable', 'Nothing runs in a plan')
+        # Always with a list, as a harness sends it that fills in every optional field, also where no round asks for one.
         self.call('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', root / 'body.md',
-                  *cited, *(['--findings', root / 'findings.json'] if 'ruling_rule' in metadata(prepared['path']) else []), **expected)
+                  *cited, '--findings', root / 'findings.json', **expected)
         return prepared if expected or not accept else self.accepted(prepared)
 
     def both(self, path, a='APPROVED', b='APPROVED', found_a=(), found_b=()):
@@ -265,13 +266,14 @@ class CheckedFixture(PublishingFixture):
             return listed or ([] if verdict == 'APPROVED' else [finding()])
         return (self.verdict(path, 'contextual-a', a, found(a, found_a)), self.verdict(path, 'fresh-b', b, found(b, found_b)))
 
-    def rule(self, path, items=(), *, prepared=None, accept=True, issues=None, **expected):
+    def rule(self, path, items=(), *, prepared=None, accept=True, issues=(), **expected):
+        """issues: a list, also where the ruling writes none, or None to leave it out."""
         prepared = prepared or self.prepare_lane(path, 'checker')
         source, written = self.reviews.root / 'items.json', self.reviews.root / 'issues.json'
         source.write_text(json.dumps(list(items)))
-        written.write_text(json.dumps(issues))
-        self.call('artifact', 'ruling', prepared['dispatch'], '--items', source,
-                  *(['--issues', written] if issues is not None else []), '--body', self.reviews.root / 'body.md', **expected)
+        written.write_text(json.dumps(list(issues or [])))
+        self.call('artifact', 'ruling', prepared['dispatch'], '--items', source, *(['--issues', written] if issues is not None else []),
+                  '--body', self.reviews.root / 'body.md', **expected)
         return prepared if expected or not accept else self.accepted(prepared)
 
     def closes_item_by_item(self):

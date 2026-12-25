@@ -50,7 +50,7 @@ class LastLookTest(LookFixture):
         self.assertEqual(metadata(self.link)['binding'], metadata(self.rounds[1])['binding'])
         self.evidence = None
         looked = [self.looked('T1'), self.looked('T2', 'UNPROVEN')]
-        self.rule(self.link, looked, prepared=prepared, accept=False, status=1, violation='invalid_ruling')
+        self.rule(self.link, looked, prepared=prepared, accept=False, issues=None, status=1, violation='invalid_ruling')
         self.rule(self.link, [item('T1', 'BLOCK'), looked[1]], prepared=prepared, accept=False, issues=[issue('T2')], status=1,
                   violation='invalid_ruling')
         self.rule(self.link, looked, prepared=prepared, issues=[issue('T1'), issue('T2')])

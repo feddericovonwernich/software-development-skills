@@ -6,7 +6,7 @@ from factorylib._layout import layout
 from factorylib.cli import _checked, _review_status, _rework, objective
 from factorylib.core import Failure
 from factorylib.delivery.ticket import read_brief
-from support.checked import FIXER_CHECK, CheckedFixture, item, ref
+from support.checked import FIXER_CHECK, CheckedFixture, finding, item, ref
 from support.handoff import digest, metadata
 
 
@@ -147,6 +147,11 @@ class DriftedRoundTest(CheckedOrder):
         a, _ = self.both(path, a='REQUEST_CHANGES')
         self.rule(path, [item('T1', 'OWNER', ref(a), why='Does an empty list count as zero?'), *more])
         self.owner_says(self.ask_item(path, 'T1'))
+
+    def test_a_round_without_a_checker_takes_an_empty_list_of_findings_and_refuses_any_other(self):
+        path = Path(self.reviews.review('architecture', number=3, role='fixer', approve=False)['path'])
+        prepared = self.verdict(path, 'fresh-b', findings=[finding(mark='later')], status=1, violation='invalid_verdict')
+        self.assertNotIn('findings', metadata(self.verdict(path, 'fresh-b', prepared=prepared)))
 
     def test_a_ruling_that_can_no_longer_come_holds_nothing(self):
         """After drift the checker was refused on the old approvals, and everything else because the ruling was due."""

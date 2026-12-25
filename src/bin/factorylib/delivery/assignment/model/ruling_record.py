@@ -13,7 +13,7 @@ def ruling_fields(dispatch, identity, items, issues=None):
     if owes['gate'] == LAST_LOOK:
         items, issues = check_last_look(owes, items, issues)
         return dict(fields, items=items, carried=[], issues=issues)
-    if issues is not None:
+    if issues:
         raise Failure('invalid_ruling', 'Only the last look writes issues: put what they need into the items')
     return dict(fields, items=check_ruling(owes, items), carried=[item['id'] for item in owes['carried']])
 
