@@ -1,14 +1,17 @@
-"""How the verifier itself judges a review round, without the factory's own decision (ADR-051).
+"""How the verifier itself judges a review round and what a ticket leaves behind, without the factory's own decision (ADR-051,
+ADR-052).
 
 A round that pins the ruling rule is decided by its checker: these functions read the original verdicts and the ruling
 and say what they mean. Every other round is decided by its two verdicts. Factory code is never asked here.
 """
+import json
 from pathlib import Path
 
 from verification.delivery import digest, note
 
 SEATS = {'contextual-a', 'fresh-b'}
 CHECKER = 'checker'
+_OPEN = ('BLOCK', 'GAP', 'LATER', 'UNPROVEN', 'OWNER')
 _STATES = {'BLOCK', 'GAP', 'LATER', 'WRONG', 'UNPROVEN', 'OWNER', 'CLOSED'}
 
 
@@ -118,3 +121,81 @@ def originals(review):
     """The accepted originals that decided a round: both verdicts, and the ruling of a checked one."""
     item, _ = ruling(review)
     return [*seats(review).values(), *([item] if item else [])]
+
+
+def _events(root, folder):
+    return [json.loads(path.read_bytes()) for path in sorted((Path(root) / folder).glob('event-*.json'))]
+
+
+def left_open(reviews):
+    """The items that the rulings of a ticket's rounds, in order, left open: {id: item}. A ruling on an item of another
+    decision only says whether the mistake is there, and a tests ruling can cover a gap of the plan that way."""
+    said = {}
+    for review in reviews:
+        for row in review['assignments'] if checked(review) else ():
+            if row['role'] != CHECKER or not row.get('outcome_sha256'):
+                continue
+            carried = {entry['id'] for entry in note(row['dispatch']).get('owes', {}).get('carried', ())}
+            for entry in _original(review, row)['items']:
+                if entry['id'] not in carried:
+                    said[entry['id']] = entry
+                elif review['gate'] == 'tests' and entry['id'] in said and entry['state'] in ('CLOSED', 'WRONG'):
+                    said[entry['id']] = dict(said[entry['id']], state=entry['state'])
+    return {name: entry for name, entry in said.items() if entry['state'] in _OPEN}
+
+
+def _content(review):
+    """The product that a review judged: its tests, its files, or its commit."""
+    inputs = json.loads(Path(review['manifest']).read_bytes())
+    bound = {item['path']: item['sha256'] for item in inputs['artifact']}
+    if review['gate'] == 'tests':
+        return bound.get(inputs.get('technical_artifact')) or [*bound.values()]
+    if 'snapshot' not in inputs:
+        return inputs.get('revision')
+    return {name: entry and [entry['mode'], bound[entry['artifact']]] for name, entry in inputs['snapshot'].items()}
+
+
+def looked(brief, closure, root):
+    """What a closed ticket leaves behind as its last look states it: {id: item}, or None where its reviews left nothing or it
+    closes item by item. brief: the ticket's; closure: its manifest; root: its delivery folder."""
+    rounds = [note(path) for path in brief['rounds']]
+    owed = left_open(rounds)
+    if not brief.get('last_look') or not owed or any(answer['kind'] == 'look' for answer in _events(root, 'owner-answers')):
+        return None
+    bound = closure.get('last_look') or {}
+    if bound.get('round') not in brief['rounds']:
+        raise ValueError(f"The ticket closed without a last look at {', '.join(owed)}")
+    review = note(bound['round'])
+    item = _latest(review).get(CHECKER)
+    if review['gate'] != 'last-look' or item is None or item.get('outcome_sha256') != bound['sha256'] or not _published(item):
+        raise ValueError('The closure binds no accepted last look')
+    before = rounds[:brief['rounds'].index(bound['round'])]
+    for entry in closure['rounds']:
+        approved = note(entry['path'])
+        decision = approved['gate'], approved['scope']
+        if entry['path'] in brief['rounds'][:len(before)] or decision[0] == 'architecture' or decision == ('tests', 'plan'):
+            continue
+        seen = [_content(old) for old in before if (old['gate'], old['scope']) == decision and old.get('manifest')]
+        if not seen or seen[-1] != _content(approved):
+            raise ValueError('Other work was approved after the last look')
+    others = {row['writer'] for other in rounds if other['gate'] != 'last-look' for row in other['assignments']}
+    ruled = _original(review, item)
+    items = {entry['id']: entry for entry in ruled['items']}
+    if item['writer'] in others or items.keys() != owed.keys() or any(
+            entry['state'] not in _STATES - {'BLOCK', 'OWNER'} for entry in items.values()):
+        raise ValueError('The last look is no independent ruling on exactly the open items')
+    stays = {name: entry for name, entry in items.items() if entry['state'] in _OPEN}
+    written = [name for issue in ruled['issues'] for name in issue['items']]
+    alone = {name for name, entry in stays.items() if entry['state'] == 'UNPROVEN' or entry['data_risk'] or entry['serious']}
+    if sorted(written) != sorted(stays) or any(len(issue['items']) > 1 and alone & {*issue['items']} for issue in ruled['issues']):
+        raise ValueError('The last look does not give every open item its one issue')
+    return stays
+
+
+def unended(stays, ruling, root):
+    """The items of a last look that no issue, ticket or word of the owner has ended yet. ruling: that look's digest, since an
+    end or an answer about an earlier ruling ends nothing now."""
+    ended = {event['item'] for event in _events(root, 'leftovers') if event['kind'] in ('issue', 'ticket') and event['ruling'] == ruling}
+    said = {event['item']: event['goes'] for event in _events(root, 'owner-answers')
+            if event['kind'] == 'leftover' and event['ruling'] == ruling}
+    return [name for name in stays if name not in ended and said.get(name) in (None, 'issue', 'fix')]

@@ -65,23 +65,9 @@ class CheckedLanesTest(CheckedFixture):
         """O7, A8: the checker spends its slots like any lane, and only its own budget is then the owner's to renew."""
         path = self.round_of_tests()
         self.both(path)
-        for _ in range(2):
-            self.stalled(self.prepare_lane(path, 'checker'))
-        slot = dict(path=path, role='checker', assignment='checker-tests-round-02-3', attempt=3)
-        self.record_lane(slot, 'strategy', '--reason', 'Another way', '--expected', 'A ruling')
-        self.stalled(self.prepare_lane(path, 'checker'))
-        slot = dict(slot, assignment='checker-tests-round-02-4', attempt=4)
-        # The checker already runs on the model an upgrade leads to, so its last attempt keeps it (ADR-034). An upgrade is
-        # offered as for every lane; recording it names the one that this lane takes.
         model = _lanes.lane('reviewChecker')['model']
         self.assertEqual(_lanes.projected_upgrade(model), model)
-        self.assertIn('upgrade', self.call('retry', 'inspect', self.record, 'tests-ticket-checker')['actions'])
-        self.record_lane(slot, 'retained', '--seat', 'reviewChecker', '--prior-model', model, '--model', model,
-                         '--reason', 'Two stalls', '--expected', 'A ruling', '--authorizer', 'factory-policy',
-                         '--policy', 'one retention')
-        last = self.prepare_lane(path, 'checker')
-        self.call('dispatch', 'settle', last['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
-        self.record_lane(last, 'stalled', '--actual-model', model)
+        self.exhaust_checker(path)
         status = self.statuses()['tests', 'ticket']
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']), ('exhausted', 'owner', True))
         self.assertEqual(status['next']['lane'], dict(role='checker', prerequisite='tests-ticket-checker', stop='exhausted'))
@@ -237,7 +223,9 @@ class CheckedSlicesTest(CheckedFixture):
         self.gate(path)
         self.assertEqual([entry['id'] for entry in self.owed('tests', 'slice-02')['carried']], ['P1'])
         self.assertEqual([entry['id'] for entry in self.leftovers()], ['P1', 'P2'])  # Until that slice covers it.
-        # A leftover of a plan has no commit to name, and can still be written, left with the owner and filed.
+        # In a delivery from before the last look, a leftover of a plan has no commit to name, and can still be written, left with
+        # the owner and filed.
+        self.closes_item_by_item()
         written = self.call('leftover', 'text', self.record, 'P2')
         self.assertIn('The tests review of plan, before anything was built', written['body'])
         self.call('leftover', 'end', self.record, 'P1', '--with-owner')

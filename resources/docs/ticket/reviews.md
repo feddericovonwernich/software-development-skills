@@ -62,7 +62,44 @@ An answer approves nothing. After every `OWNER` item is answered, prepare the ch
 
 ### Leftovers
 
-Nothing real is dropped. Closure is refused while a checked round has a finding without a ruling, a `BLOCK` or an `OWNER` item, or while a `GAP`, `LATER` or `UNPROVEN` item has no end. `leftover list RECORD` shows each one with its next step:
+Nothing real is dropped. Closure is refused while a checked round has a finding without a ruling, or a `BLOCK` or an `OWNER` item. A `GAP`, `LATER` or `UNPROVEN` item gets one more look on the finished product, and what is still true becomes an issue. `leftover list RECORD` shows each item with its next step.
+
+**The last look** comes when every gate is approved and such an item is open; `objective inspect` then names it as `next`.
+
+1. `leftover look RECORD` opens a round for one checker. It is no gate, and it counts in no limit. Prepare, launch and accept that checker like the one of a [checked round](#checked-rounds); it gets a budget of its own, which the owner can renew.
+2. Its ruling gives every open item a state and writes the issues for those that stay. It cannot block or ask. An item that is serious on the finished product gets `serious: true`.
+3. The owner decides about each item that is serious, `UNPROVEN`, or about private data, security or lost data. Closure waits for the answer on a serious one (`invalid_closure`); the others can be answered later. While the owner has not answered, the ticket can be blocked with that question. The coordinator asks, in its own session, through the [native ask](../factory-records.md#owner-decisions-through-the-native-ask):
+
+   ```sh
+   "$F" --root "$PLANNING" review answer-request "$RECORD" --leftover T3 --goes issue
+   ```
+
+   `--goes` takes `issue`; `fix`, to correct it now; `PLACE`, where the owner keeps an item they decide about, also in another tracker; or the URL of an open issue of this repository that they say covers it. For `fix` before closure, correct the decision that owns the work and renew its gates as for any [test correction](../../skills/software-development/sdlc-orchestrator/workflow.md#test-correction-gate) or drift; after closure, first make a corrective ticket whose text holds the item's `marker` from `leftover list RECORD`, then record it: `leftover end RECORD ID --ticket ID`. It must be another ticket than this, and neither `Done` nor `Cancelled`. The ticket's handoff is refused until it is recorded, so the ticket owner hands over after that. An answer that comes after an item got its end is refused (`leftover_ended`): plan the fix as a ticket of its own.
+4. Then `closure prepare` binds that last look. When the product or an open item changed since, it no longer counts, and closure asks for a new one (`leftover look`).
+
+If the checker has no attempt left, the owner renews its budget, or lets the ticket close [item by item](#close-item-by-item): `review answer-request RECORD --without-last-look`.
+
+**Filing** is the coordinator's, after the ticket's pull request is merged:
+
+```sh
+"$F" --root "$WORKTREE" leftover file "$RECORD" --check           # the exact texts, what each waits for, and a digest
+"$F" --root "$WORKTREE" leftover file "$RECORD" --read "$DIGEST"  # you read them all: file them
+```
+
+- Read every text for private detail first: the repository may be public. If the factory refuses one, or you find such a detail, leave it with the owner. They file it in their own words and name that issue with `--goes URL`.
+- It needs [`file-issues`](../factory-records.md#the-owners-standing-permissions). Without it, ask once for the ticket; the form shows the titles. The owner's answer `issue` allows exactly that item.
+- **`filing_stale`:** an issue holds only a part of its items, or the repository changed. What it holds is recorded. Read what is left with `--check`, and file it in another run.
+- **`leftover_issue`:** an issue has an item's marker and another text, for example because somebody edited it. Nothing is filed. Look at it, and ask the owner whether it covers the item (`--goes URL`).
+- **`filing_uncertain`:** GitHub's answer was lost, or it lists too many issues to read them all. Look at the repository's newest issues. If the issue is there, run the same command again later. If it is not, add `--send-again`. Never create one by hand: `leftover text`, `find` and `end --issue` are refused for this ticket (`leftover_filed`).
+- **Something else was merged** than what was closed: nothing is filed by itself. Ask the owner about each item; the form shows the text and the difference. If their merge already fixed it, record that in their words: `--goes "fixed: HOW"`. Without such a difference this answer is refused.
+- **The run ends without the merge:** add `--unmerged` before `schedule release`. The texts then say that the change is not merged yet.
+- **No GitHub repository with issues:** make a new Tech Debt ticket of each text, and record it for each of its items with `leftover end RECORD ID --ticket ID`.
+
+The ticket may be `Done` before that, but `schedule release` refuses to end the factory run until each item has its end.
+
+### Close item by item
+
+This holds for a delivery from before the last look (its brief has no `last_look`), and where the owner let the ticket close without one. Closure is then refused until each `GAP`, `LATER` or `UNPROVEN` item has an end:
 
 1. `leftover find RECORD ID` looks for an issue that already holds it. Always run it before you create one: an earlier creation may have worked although its answer was lost. `complete: false` means that the search stopped before the older issues: search the repository for the marker it names before you create anything.
 2. `leftover text RECORD ID` returns the title and body. Read them: the issue may be public. Create the issue only with the owner's word, with this exact text, which carries the marker that finds it again. The text is refused where it holds what looks like a credential (`credential_outgoing`) or a path of a machine whose end is not clear (`path_unclear`): leave that item with the owner.

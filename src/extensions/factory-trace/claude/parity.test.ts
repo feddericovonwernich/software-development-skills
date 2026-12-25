@@ -33,7 +33,7 @@ const inputs: Record<string, Record<string, unknown>[]> = {
   factory_report_blocker: [{ body: 'Blocked', impediment: { category: 'environment', operation: 'o', observation: 'b', impact: 'i', resolution: 'r' } }, { body: '' }],
   factory_submit_verdict: [{ body: 'Looks right', verdict: 'APPROVED', evidence_refs: ['notes.md'] }, { verdict: 'APPROVED' }],
   factory_submit_ruling: [{ body: 'One blocks', items: [{ id: 'T1', state: 'WRONG', title: 't', why: 'w', places: 'a.py:1', fix: '', from: ['ab:F1'],
-    data_risk: false, untestable: false }] }, { body: 'One blocks' }],
+    data_risk: false, untestable: false, serious: false }], issues: [] }, { body: 'One blocks', items: [], issues: [{ title: 't' }] }],
   factory_bind_delivery: [{ record: '/runs/r/delivery.json' }, { record: 'relative' }],
   factory_telemetry: [{ kind: 'review_pair', record: '{}' }, { kind: 'invented', record: '{}' }],
   factory_resume_ticket: [{ dispatch: '/runs/r/ticket.md' }, { dispatch: 'x', more: 1 }],

@@ -5,6 +5,7 @@ import sys
 import unittest
 
 from support.cli import FACTORY
+from support.refusing import Refusing
 
 sys.path.insert(0, str(Path(FACTORY).parent))
 from factorylib.core import Failure
@@ -25,14 +26,6 @@ def entry(identity='T1', state='LATER', ruling='r1', **changes):
 
 def answered(goes, ruling='r1', identity='T1'):
     return dict(kind='leftover', ruling=ruling, item=identity, goes=goes)
-
-
-class Refusing(unittest.TestCase):
-    def refused(self, code, call, *args):
-        with self.assertRaises(Failure) as caught:
-            call(*args)
-        self.assertEqual(caught.exception.code, code)
-        return str(caught.exception)
 
 
 class LeftoversDecisionTest(Refusing):

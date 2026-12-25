@@ -8,7 +8,7 @@ from ..delivery.gate import (
     is_checked, latest_seats, read_disposition, rejecting, rejection_route, review_status, ruling_route, technical_digest,
     to_resolve, unsettled_review,
 )
-from ..delivery.assignment import CHECKER, REVIEW_SEATS, require_on_route
+from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, require_on_route
 from ..delivery.retry import governed_rows, reset_scope, review_resolution
 from ..delivery.ticket import effects_unknown, read_brief
 from .handoff import _validate, retained_inputs, writer_ledger
@@ -312,6 +312,10 @@ def reviews(opened, brief):
         fields = writer_ledger(link, root, opened['record'])
         history.setdefault((fields['gate'], fields['scope']), []).append((link, fields))
     statuses = []
+
+    def unreadable(link, gate, scope, exc):
+        return dict(round=link, gate=gate, scope=scope, route=routes.get(link), next=dict(
+            action='reconcile', actor='coordinator', canBlock=False, reason=f'Cannot inspect this review: {exc}', command=None))
     for link in reversed(brief['rounds']):
         fields = writer_ledger(link, root, opened['record'])
         rounds = history[fields['gate'], fields['scope']]
@@ -321,9 +325,7 @@ def reviews(opened, brief):
         try:
             current = facts(opened, brief, link, fields, ledgers, routes.get(link), unknown)
         except (Failure, *_INVALID) as exc:
-            statuses.append(dict(round=link, gate=fields['gate'], scope=fields['scope'], route=routes.get(link),
-                                 next=dict(action='reconcile', actor='coordinator', canBlock=False,
-                                           reason=f'Cannot inspect this review: {exc}', command=None)))
+            statuses.append(unreadable(link, fields['gate'], fields['scope'], exc))
             continue
         if current is None:
             continue
@@ -332,7 +334,12 @@ def reviews(opened, brief):
                 statuses.append(current)
             continue
         statuses.append(review_status(current))
-    return statuses
+    from . import _last_look
+    try:
+        look = _last_look.status(opened, brief, unknown)
+    except (Failure, *_INVALID) as exc:
+        look = unreadable(None, LAST_LOOK, _last_look.SCOPE, exc)
+    return statuses + [look] * bool(look)
 
 
 def recovery(statuses):

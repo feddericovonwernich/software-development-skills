@@ -13,7 +13,7 @@ from .binding import inspect_binding
 from ..core import Failure, component, json_safe, result
 # REVIEW_SEATS, check_approval_evidence, contributes and plan_review stay importable here for review and gate.
 from ..delivery.assignment import (
-    CHECKER, REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
+    CHECKER, LAST_LOOK, REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
     check_findings, check_ruling_record, check_verdict, check_verdict_evidence, check_writer_ledger, contributes, handoff_view, plan_review, read_dispatch, read_outcome,
     read_validation,
     require_accepted_digest, require_attempt, require_attestation, require_complete_evidence, require_independent,
@@ -95,7 +95,8 @@ def retained_inputs(fields, root):
 
 def review_inputs(paths, root):
     fields, _ = read_round(Path(paths['round']))
-    inspection = retained_inputs(fields, root)
+    inspection = (inspect_binding(fields['record'], fields['input_manifest'], fields['binding']) if fields['gate'] == LAST_LOOK
+                  else retained_inputs(fields, root))
     if inspection is None:
         raise Failure('invalid_round', 'Approval requires a retained review binding')
     return inspection['inputs']
@@ -309,7 +310,10 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
     require_mutable_round(link, brief['rounds'], frozen, role, fields)
     _independent(opened, brief, writer)
     observations = None
-    if role in _REVIEWERS:
+    if fields['gate'] == LAST_LOOK:
+        from . import _checked
+        _checked.require_latest(brief, link, fields, Path(root))
+    elif role in _REVIEWERS:
         if launching:
             require_seat(role, fields['mode'], checked=is_checked(fields))
         elif is_checked(fields):

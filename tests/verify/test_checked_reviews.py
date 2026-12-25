@@ -6,6 +6,7 @@ import unittest
 
 from support import ruled_notes
 from support.checked import CheckedFixture, item, ref
+from support.looks import LookFixture, issue
 from verification import delivery, reviews
 
 
@@ -107,18 +108,53 @@ class SyntheticRoundTest(unittest.TestCase):
         self.assertEqual(self.judged(), (True, False))
 
 
+class LeftoversTest(LookFixture):
+    def test_the_verifier_judges_the_last_look_of_a_closed_ticket_from_its_originals(self):
+        """ADR-052: and it says itself which items stay without an end."""
+        self.left_open(T1='LATER', T2='GAP', T3='UNPROVEN')
+        self.look([self.looked('T1'), self.looked('T2', 'GAP'), self.looked('T3', 'CLOSED')], [issue('T1', 'T2')])
+        self.done()
+        root = self.reviews.delivery
+        brief, closure = delivery.note(root / 'ticket-run.md'), json.loads((self.reviews.root / 'closure.json').read_bytes())
+        self.assertEqual(sorted(reviews.left_open([delivery.note(path) for path in brief['rounds']])), ['T1', 'T2', 'T3'])
+        with self.claimed(self.link):
+            stays = reviews.looked(brief, closure, root)
+            self.assertEqual({name: entry['state'] for name, entry in stays.items()}, dict(T1='LATER', T2='GAP'))
+            look = closure['last_look']['sha256']
+            self.assertEqual(reviews.unended(stays, look, root), ['T1', 'T2'])
+            with self.assertRaisesRegex(ValueError, 'without a last look'):
+                reviews.looked(brief, dict(closure, last_look=None), root)
+            with self.assertRaisesRegex(ValueError, 'no accepted last look'):
+                reviews.looked(brief, dict(closure, last_look=dict(closure['last_look'], sha256='0' * 64)), root)
+            # A decision that was approved again after the look must have judged the same content.
+            code, last = Path(self.rounds[1]), brief['rounds']
+            again = code.with_name('again.md')
+            for revision, same in ((None, True), ('0' * 40, False)):
+                manifest = json.loads(Path(delivery.note(code)['manifest']).read_bytes())
+                copy = root / f'again-{same}.json'
+                copy.write_text(json.dumps(dict(manifest, revision=revision or manifest['revision'])))
+                again.write_text(code.read_text().replace(delivery.note(code)['manifest'], str(copy)))
+                rounds = [dict(entry, path=str(again)) if entry['path'] == str(code) else entry for entry in closure['rounds']]
+                later = dict(brief, rounds=[*last, str(again)]), dict(closure, rounds=rounds), root
+                if same:
+                    self.assertEqual(reviews.looked(*later), stays)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'after the last look'):
+                        reviews.looked(*later)
+            again.unlink()
+            self.assertIsNone(reviews.looked(dict(brief, last_look=None), closure, root))
+            self.grant('file-issues', tickets=[self.ticket])
+            self.file('--unmerged')
+            self.assertEqual(reviews.unended(stays, look, root), [])
+            self.assertEqual(reviews.unended(stays, 'another ruling', root), ['T1', 'T2'])
+
+
 class RealRoundTest(CheckedFixture):
     def judged(self, path, **about):
         """What the verifier says, with a claim beside each dispatch that this fixture never launched."""
         review = delivery.note(path)
-        claims = [claim for row in review['assignments'] if not (claim := Path(row['dispatch'] + '.launch.json')).exists()]
-        for claim in claims:
-            claim.write_text('{}')
-        try:
+        with self.claimed(path):
             return reviews.approved(review, **about), reviews.rejected(review, **about), len(reviews.originals(review))
-        finally:
-            for claim in claims:
-                claim.unlink()
 
     def test_the_verifier_and_the_factory_agree_on_real_originals(self):
         path = self.round_of_tests()

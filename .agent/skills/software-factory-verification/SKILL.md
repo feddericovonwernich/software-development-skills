@@ -37,7 +37,8 @@ In a factory run a checker decides test plans, tests and code before the cumulat
 - the checker ran in its own fresh session after both verdicts were accepted, and neither wrote nor reviewed that work;
 - every `WRONG` and `UNPROVEN` item is what it says, by reading the finding and the place it names;
 - Reviewer B's packet holds no finding, ruling or open item;
-- each leftover has an end, and none was dropped without a later ruling.
+- each leftover has an end, and none was dropped without a later ruling. `reviews.looked` judges the last look of a closed ticket ([ADR-052](../../../decisions/ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md)), and `reviews.unended` names the items that still have no end. Read each issue it wrote: it must hold the mistake, and nothing private;
+- the exercise's repository has no GitHub origin, so leftovers become Tech Debt tickets there. Issues are filed on the fake GitHub of the tests only.
 
 ## Harness
 

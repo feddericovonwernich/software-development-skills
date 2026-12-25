@@ -6,7 +6,7 @@ closure call this module and decide nothing themselves.
 from pathlib import Path
 
 from ..core import Failure
-from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
+from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
     REVIEWERS, answer_reason, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
@@ -256,6 +256,9 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
     dispatch: the prepared one a launch is about, None at preparation. A checker needs both verdicts and no other review
     of the decision unfinished: its snapshot is closed (N2, B1). No reviewer or producer works on past the limit.
     """
+    if fields['gate'] == LAST_LOOK:
+        from ._last_look import admit
+        return admit(opened, brief, link, fields)
     if not governed(opened, fields):
         return
     if not is_checked(fields) and 'manifest' in fields:

@@ -5,11 +5,11 @@ Adapters use only the kernel. Other packages use this API, never the modules beh
 """
 from ._claude import LANE_TOOLS as CLAUDE_LANE_TOOLS, SOCKET_LIMIT as CLAUDE_SOCKET_LIMIT, lane as claude_lane, trust as claude_trust
 from ._effects import (
-    commit_file, edit_pull_request, export_commit, fetch_branch, fetch_pull, merge_pull_request, open_pull_request, push_commit,
+    commit_file, create_issue, edit_pull_request, export_commit, fetch_branch, fetch_pull, merge_pull_request, open_pull_request, push_commit,
 )
 from ._git import blob, changed, command, commit_changes, git, paths, pull_request, repository, revision, tree, versions
 from ._github import (
-    commit_checks, default_merge_method, github_repository, issue_facts, issue_holding, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
+    commit_checks, default_merge_method, github_repository, issue_facts, issue_holding, issues_since, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
 )
 from ._harness import (
     HARNESSES, Reference, approval_entries, harness, launched, model_harness, qualified, reference, seat_lane, session_header,

@@ -1,6 +1,6 @@
 """Handoffs."""
 from ....core import Failure
-from .vocabulary import CHECKER, REVIEW_LANES, REVIEW_SEATS
+from .vocabulary import CHECKER, LAST_LOOK, REVIEW_LANES, REVIEW_SEATS
 from .dispatch import PRODUCER_LANES, SHA256
 
 
@@ -157,7 +157,7 @@ def writer_conflict(fields, role, prior_gate, prior_scope, prior_role, correctin
     """
     gate, scope = fields['gate'], fields['scope']
     implementation_work = prior_gate in ('code', 'final')
-    overlap = (gate == prior_gate or implementation_work and gate in ('code', 'final')
+    overlap = (gate in (prior_gate, LAST_LOOK) or implementation_work and gate in ('code', 'final')
                or prior_gate == 'final' and gate == 'tests' and scope != 'plan') and (
         scope == prior_scope or scope in ('ticket', 'cumulative') or prior_scope in ('ticket', 'cumulative'))
     review_conflict = overlap and ((role in REVIEW_LANES) != (prior_role in REVIEW_LANES) or
@@ -178,7 +178,7 @@ def require_mutable_round(link, rounds, frozen, role, fields):
         raise Failure('invalid_brief', 'Round is not registered')
     if link in frozen:
         raise Failure('invalid_route', 'Cannot change a frozen decision')
-    if (role in REVIEW_LANES) != ('manifest' in fields):
+    if (role in REVIEW_LANES) != ('manifest' in fields or fields.get('gate') == LAST_LOOK):
         raise Failure('invalid_round', 'Use separate production and bound review rounds')
 
 

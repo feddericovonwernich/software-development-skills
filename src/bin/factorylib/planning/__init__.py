@@ -23,8 +23,8 @@ from .model import (
     ticket_content_judgments, ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
 )
 from .model import (
-    APPROVE as APPROVE_PERMISSIONS, FIELD as PERMISSIONS_FIELD, OWNER_ONLY, PERMISSIONS, applied_grant, form_facts,
-    grant_event, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names,
+    APPROVE as APPROVE_PERMISSIONS, FIELD as PERMISSIONS_FIELD, FILE_ISSUES, OWNER_ONLY, PERMISSIONS, applied_grant, file_answer,
+    form_facts, grant_event, issue_repository, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names,
     permission_record_project, permission_state, planning_kind, planning_problems, record_standing, record_write, require_fresh_request, start_answer, withdrawal_event,
     without_ticket_grant,
 )

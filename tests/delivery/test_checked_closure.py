@@ -12,7 +12,9 @@ class CheckedClosureTest(CheckedFixture):
         return self.call('leftover', 'end', self.record, identity, *where, **expected)
 
     def reviewed(self):
-        """A ticket whose approved reviews leave a problem for later, a gap that no test can show and an unproven claim."""
+        """A ticket from before the last look, whose approved reviews leave a problem for later, a gap that no test can show and an
+        unproven claim."""
+        self.closes_item_by_item()
         tests = self.round_of_tests()
         a, b = self.both(tests, a='REQUEST_CHANGES', b='REQUEST_CHANGES', found_a=[finding(), finding('F2')])
         self.rule(tests, [

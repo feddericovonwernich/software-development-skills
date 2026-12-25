@@ -5,6 +5,7 @@ Every consumer asks `answer` through `factory permission check` and composes it 
 """
 from ...core import Failure
 
+FILE_ISSUES = 'file-issues'
 # What the owner can allow, each with what it lets the factory do.
 PERMISSIONS = {
     'decide': 'take a decision inside a ticket itself, with an ADR that the reviewers judge',
@@ -15,6 +16,8 @@ PERMISSIONS = {
     'merge': 'merge the pull request of a ticket whose reviews are approved, and one with only planning content, which nobody '
              'else reviews, once the checks below are green',
     'next-ticket': 'start the next eligible ticket',
+    FILE_ISSUES: 'file what the reviews of a closed ticket left open as issues in the repository named below, except what you '
+                 'decide about yourself: unproven or serious problems, private data, security and lost data. Nothing else there',
 }
 # What stays the owner's whatever any record says.
 OWNER_ONLY = {
@@ -56,6 +59,16 @@ def merge_checks(names, checks):
     return checks
 
 
+def issue_repository(names, where):
+    """The repository a grant of file-issues holds for, as the owner sees it: its host and name, and whether it is public."""
+    if FILE_ISSUES not in names:
+        return None
+    if where is None:
+        raise Failure('no_issue_repository', 'The origin of the checkout names no GitHub repository with issues, so there is nothing to '
+                                             'allow: leftovers become Tech Debt tickets')
+    return where
+
+
 # The ledger
 
 def check_permission_event(event, sequence):
@@ -69,6 +82,9 @@ def check_permission_event(event, sequence):
         if valid and event['kind'] == 'grant':
             valid = (merge_checks(names, event['checks']) == event['checks'] and event['request'] and event['approval']
                      and (not tickets or event['run']))
+            where = event.get('repository')
+            valid = valid and (where is None if FILE_ISSUES not in names else
+                               isinstance(where['repository'], str) and isinstance(where['public'], bool))
     except (Failure, KeyError, TypeError, AttributeError):
         valid = False
     if not valid:
@@ -82,6 +98,10 @@ def permission_state(events):
     for event in events:
         state = _after(state, event)
     return state
+
+
+def _filing(names, event):
+    return dict(repository=event.get('repository')) if FILE_ISSUES in names else {}
 
 
 def _ordered(names):
@@ -98,7 +118,7 @@ def _after(state, event):
     project = state['project']
     if not own:
         if granted:
-            project = dict(permissions=names, checks=event['checks'], approval=event['request'])
+            project = dict(permissions=names, checks=event['checks'], approval=event['request'], **_filing(names, event))
             state['declined'] = False
             ended = [name for name in PERMISSIONS if name not in names]
         else:
@@ -110,7 +130,7 @@ def _after(state, event):
         row = tickets.setdefault(ticket, dict(grants={}, limits=[]))
         if granted:
             row['grants'].update({name: dict(run=event['run'], checks=event['checks'] if name == 'merge' else [],
-                                             intake=event.get('intakes', {}).get(ticket)) for name in names})
+                                             intake=event.get('intakes', {}).get(ticket), **_filing([name], event)) for name in names})
             row['limits'] = _ordered(set(row['limits']) - set(names))
         else:
             row['grants'] = {name: grant for name, grant in row['grants'].items() if name not in names}
@@ -183,7 +203,7 @@ def record_write(current, wanted, expected, *, tracked, held):
 def grant_event(request, sequence, key, approval):
     return dict(schema=1, sequence=sequence, kind='grant', tickets=request['tickets'], run=request['run'],
                 permissions=request['permissions'], checks=request['checks'], intakes=request['intakes'], request=key, approval=approval,
-                before=request['before'], record=request['record'])
+                **_filing(request['permissions'], request), before=request['before'], record=request['record'])
 
 
 def withdrawal_event(sequence, tickets, names, reason, before, record):
@@ -228,6 +248,11 @@ def form_facts(state, request):
             lines.append('A merge needs these checks green: ' + ', '.join(required_checks(after, ticket, run=request['run'])))
             lines.append('Any other check must be green too, or skipped by its own workflow. A check that is only a '
                          "commit status can be set by any login that writes to the repository, this factory's included")
+        if FILE_ISSUES in names:
+            where = request['repository']
+            lines.append(f"The issues go to {where['repository']}, which is {'public' if where['public'] else 'private'} now. It asks again "
+                         'for another repository, or when this one has become public')
+            lines += [f'Issue to file: {title}' for title in request.get('titles', ())]
         if ticket and 'next-ticket' in names:
             seen = request['intakes'][ticket]
             lines.append(f"It starts from the intake {seen['id']} ({seen['title']}), once you have confirmed its text")
@@ -314,6 +339,25 @@ def without_ticket_grant(state, ticket, action):
         return state
     grants = {name: grant for name, grant in row['grants'].items() if name != action}
     return dict(state, tickets={**state['tickets'], ticket: dict(row, grants=grants)})
+
+
+def file_answer(found, project, granted, allowed, where):
+    """The answer for filing issues in this repository. A grant holds for the repository the owner saw, while it is no more
+    public than it was then. project is the answer without the ticket's own grant; granted and allowed are the repositories
+    of that grant and of the project's; where is the one the issues go to, or None."""
+    if found['answer'] != 'allowed':
+        return found
+
+    def holds(seen):
+        return bool(seen and where) and seen['repository'] == where['repository'] and (seen['public'] or not where['public'])
+    if found['scope'] == 'ticket':
+        if holds(granted):
+            return found
+        found = project if project['answer'] == 'allowed' else found
+    if found['scope'] == 'project' and holds(allowed):
+        return found
+    return dict(found, answer='ask', scope=None, reason='The owner allowed it for another repository, or before this one was public',
+                next='The coordinator asks the owner with `factory permission request`')
 
 
 def start_answer(found, project, granted, intake, confirmed):

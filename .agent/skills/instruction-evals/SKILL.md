@@ -19,6 +19,7 @@ Keep results outside the repository. Every job runs in its own temporary Git rep
 - **An arm** (`scripts/arms.py`) is one way to hand over the job: the view (whole record or task sheet), the CLI's own text, and how the notes are written. The arms after `before` call the shipped `task_sheet` and `dispatch_body`, so they follow the code. Every arm gets the same launch prompt.
 - **A case** (`scripts/cases.py`) is a repository, one assignment, the same facts written twice (`dense`, as coordinators wrote them, and `plain`, in the template's shape) and a score. The score runs code and reads files; no model judges.
 - **The holdout** (`scripts/holdout.py`) was written by someone who had not tuned the text. Never change the text to pass it: write a new case in `cases.py` instead.
+- **`last_look.py`** gives a checker the shipped text of the last look (ADR-052) and six open items over a small product, and scores the states and the issues it writes.
 - **`coordinate.py`** lets a coordinator's model write the notes with a dispatch template. `run.py --notes` then gives them to a worker. Use both when you change the template.
 
 ## Read the results with care

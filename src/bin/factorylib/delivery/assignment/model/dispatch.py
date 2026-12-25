@@ -2,7 +2,7 @@
 import re
 
 from ....core import Failure, component
-from .vocabulary import CHECKER, LANES
+from .vocabulary import CHECKER, LANES, LAST_LOOK
 
 PRODUCER_LANES = ('author', 'fixer')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -21,6 +21,8 @@ def require_registered_round(brief, opened, link):
 def require_on_route(fields, active):
     """Refuse a round whose gate, mode, checklist or scope lies outside the active delivery route."""
     gate, scope = fields['gate'], fields['scope']
+    if gate == LAST_LOOK:
+        return  # It follows every route that has a checked decision, and stands for none.
     if (gate not in ('architecture', 'tests', 'code', 'documentation', 'final')
             or fields['mode'] != active['mode'] or fields.get('checklist', False) != active['checklist']
             or (gate == 'final') != (active['mode'] == 'light' or active['checklist'])
@@ -144,6 +146,8 @@ def require_assignable(fields, role):
     """Refuse an assignment the round cannot receive: preflight inputs, or production under a checklist."""
     if fields['gate'] == 'inputs':
         raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
+    if fields['gate'] == LAST_LOOK and role != CHECKER:
+        raise Failure('invalid_round', 'Only a checker takes the last look')
     if fields.get('checklist') and role in PRODUCER_LANES:
         raise Failure('invalid_round', 'A checklist permits verification, not implementation')
     if (fields['gate'], fields.get('scope')) == ('code', 'cumulative') and role in PRODUCER_LANES:

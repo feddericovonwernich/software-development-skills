@@ -8,9 +8,10 @@ from . import _approval, _confirmations, _durable, _ledger, _permissions, _runti
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import TICKET_ORCHESTRATOR, WORKER
+from ..delivery.ticket import filing_where
 from ..planning import (
-    APPROVE_PERMISSIONS, PERMISSIONS_FIELD, applied_grant, form_facts, grant_event, kept_permissions, merge_checks,
-    parse_permission_request, permission_names, permission_state, permissions_record, permissions_view,
+    APPROVE_PERMISSIONS, FILE_ISSUES, PERMISSIONS_FIELD, applied_grant, form_facts, grant_event, kept_permissions, merge_checks,
+    parse_permission_request, permission_names, permission_state, issue_repository, permissions_record, permissions_view,
     require_fresh_request, withdrawal_event,
 )
 from .intake import resolve
@@ -34,6 +35,21 @@ def _form(state, data, key):
             f'<label><input type="radio" name="{PERMISSIONS_FIELD}" value="approve">{APPROVE_PERMISSIONS}</label></fieldset></form>')
 
 
+def _filing(root, owner, tickets, names):
+    """Where file-issues would file, and the titles the owner sees for a ticket that is closed."""
+    if FILE_ISSUES not in names:
+        return {}
+    from .leftover import titles_to_file
+    places, titles = [], []
+    for ticket in tickets or [None]:
+        record = _permissions.delivery_record(root, owner['run'], ticket)
+        places.append(_permissions.issues_at(_permissions.filing_checkout(root, owner['run'], ticket)))
+        titles += titles_to_file(layout('open', str(record))) if record else []
+    if any(filing_where(place) != filing_where(places[0]) for place in places):
+        raise Failure('invalid_permissions', 'These tickets file their issues in different repositories: ask for each alone')
+    return dict(repository=issue_repository(names, filing_where(places[0])), titles=titles)
+
+
 def _observed(root, slug, owner, events, tickets, names):
     """What a request binds, and must still hold when the owner's answer is applied."""
     views = [permissions_view(text) for text in (_permissions.committed(root, slug), _permissions.on_disk(root, slug))]
@@ -42,6 +58,7 @@ def _observed(root, slug, owner, events, tickets, names):
                 # Only where the form shows it: one that grants the start itself does not rest on an earlier grant.
                 launch=[ticket for ticket in tickets if 'next-ticket' not in names and _permissions.answer(
                     root, slug, 'next-ticket', ticket=ticket, run=owner['run'])['answer'] == 'allowed'],
+                **_filing(root, owner, tickets, names),
                 branch=None if tickets else planning_branch(root),
                 session=str(_approval.session(_runtime.snapshot(), owner, Path(root))))
 

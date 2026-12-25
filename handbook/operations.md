@@ -8,7 +8,7 @@ To give exhausted work (an architecture, tests, code or documentation author) an
 
 ## What the factory may do without asking
 
-At its first start in a project the coordinator shows you one form with seven permissions, all suggested. Leave out any you do not want by saying so, and it makes the form again. Until you answer, the factory asks you each time. A ticket also starts from a form that names it and its intake, also when you ask for it in the conversation.
+At its first start in a project the coordinator shows you one form with eight permissions, all suggested. Leave out any you do not want by saying so, and it makes the form again. Until you answer, the factory asks you each time. A ticket also starts from a form that names it and its intake, also when you ask for it in the conversation.
 
 | Permission | What you allow |
 |---|---|
@@ -17,6 +17,7 @@ At its first start in a project the coordinator shows you one form with seven pe
 | `commit`, `push`, `pull-request` | commit approved work, push its branches and open pull requests |
 | `merge` | merge a ticket's pull request when the factory's reviewers approved exactly that content, every check you named is green, and the tickets it depends on are merged; and a planning pull request, which nobody else reads, when its checks are green |
 | `next-ticket` | go on to the next ready ticket when one ends |
+| `file-issues` | file the real problems a finished ticket left open as issues in the repository the form names. Not what you decide about yourself, and nothing else there. It asks again if that repository becomes public |
 
 Change your mind at any time, also during a run: tell the coordinator. Taking a permission back works at once and needs no form; giving one shows a form. Your answers are kept privately in the clone, and `standing-permissions.md` in the project's vault folder shows them. Removing a name from that file also takes the permission away; writing one in gives nothing. In another clone of the project the factory asks you to confirm once.
 
@@ -40,11 +41,15 @@ What to know before you allow `merge`:
 
 ## What a review may ask you
 
-A third agent, the checker, decides what blocks a test plan, tests or code while your factory works on a ticket ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)). It can approve work although one of the two reviewers still asks for changes. The factory comes to you in three cases, each time on a form:
+A third agent, the checker, decides what blocks a test plan, tests or code while your factory works on a ticket ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)). It can approve work although one of the two reviewers still asks for changes. The factory comes to you in these cases, each time on a form:
 
 - **A question only you can answer**, for example whether you asked for some behavior. The form shows the question and the answer it would record. The next ruling judges the work against that answer.
 - **The limit.** Five review rounds of one decision ended without approval. You can grant more rounds, or leave the ticket blocked and change the plan.
-- **Where a leftover goes.** Real problems that did not need fixing now are kept until each has an issue in the project's GitHub repository, or a Tech Debt ticket if it has none. The factory writes the text and creates the issue only with your word. You also decide where a claim that nobody proved goes, and anything about private data, security or lost data. A ticket can be Done while such a question waits; the factory run cannot end until you answer.
+- **What happens to a leftover.** When a ticket's reviews are approved, the checker looks once more, in the finished product, at everything they left open, and writes the issues for what is still true ([ADR-052](../decisions/ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md)). You are asked about each item that is serious, that nobody proved, or that concerns private data, security or lost data. You can have it fixed now, make it an issue, keep it in a place of your own, or name an issue you wrote. The ticket closes only after your answer about a serious one.
+
+**When the issues appear.** After the ticket's pull request is merged, the factory files the rest with your permission `file-issues`; without it, it asks once for the ticket and shows the titles. If something else was merged than what was reviewed, you confirm each text, or say that your merge already fixed the problem. The factory run ends only when every item has its issue or your answer. A project without a GitHub repository for issues gets Tech Debt tickets.
+
+The issues carry your GitHub name and may be public. The factory removes what it knows to be private and the coordinator reads every text, but neither knows everything about your project.
 
 To see what a ticket left behind, ask the coordinator, or run `factory leftover list RECORD`.
 

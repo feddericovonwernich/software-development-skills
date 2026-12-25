@@ -55,8 +55,8 @@ from .content import (
     counters_only, intake_confirmed, permission_record_project, planning_kind, planning_problems,
 )
 from .permissions import (
-    APPROVE, FIELD, OWNER_ONLY, PERMISSIONS, applied_grant, check_permission_event, form_facts, grant_event,
-    kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names, permission_state, record_body,
+    APPROVE, FIELD, FILE_ISSUES, OWNER_ONLY, PERMISSIONS, applied_grant, check_permission_event, file_answer, form_facts,
+    grant_event, issue_repository, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names, permission_state, record_body,
     record_fields, record_standing, record_view, record_write, require_fresh_request, start_answer, withdrawal_event,
     without_ticket_grant,
 )

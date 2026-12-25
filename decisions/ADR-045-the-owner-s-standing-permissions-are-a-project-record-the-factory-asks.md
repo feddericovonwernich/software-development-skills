@@ -6,6 +6,8 @@ Accepted
 
 Amended by [ADR-046](ADR-046-the-owner-confirms-an-intake-once-and-the-factory-keeps-the-exact-text.md): the owner's confirmation of an intake is bound to its exact text, so starting a ticket and merging ask that confirmation instead of comparing the note with the planning base.
 
+Amended by [ADR-052](ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md): an eighth permission, `file-issues`, lets the factory file what the reviews of a closed ticket left open. Its grant also keeps the repository and whether it was public, and the answer is `ask` for another repository or one that has become public. It covers nothing the owner decides about, and nothing else on GitHub: no comments, edits, labels or closing.
+
 ## Date
 
 2026-12-23

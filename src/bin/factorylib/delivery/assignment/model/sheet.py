@@ -78,7 +78,8 @@ def _worktree(progress):
 def _claims(metadata):
     """What a checked round adds: a reviewer's findings, a checker's items or a fixer's reasons (ADR-051)."""
     def row(entry, label):
-        risk = ', private data, security or lost data at stake' if entry['data_risk'] else ''
+        risk = (', private data, security or lost data at stake' if entry['data_risk'] else '') + (
+            ', serious on the finished product' if entry.get('serious') else '')
         source = f" (from {', '.join(short_ref(ref) for ref in entry['from'])})" if entry.get('from') else ''
         return [f"  - \x60{entry['id']}\x60 {label}{risk}: {entry['title']}{source}",
                 *(f'    - {name}: {" ".join(entry[key].split())}' for name, key in (('why', 'why'), ('where', 'places'), ('resolved when', 'fix'))
@@ -90,6 +91,9 @@ def _claims(metadata):
     if 'items' in metadata:
         lines += ['- Items' + ('' if metadata['items'] else ': none'),
                   *(line for entry in metadata['items'] for line in row(entry, entry['state']))]
+    if metadata.get('issues'):
+        lines += ['- Issues it wrote for the items that stay:',
+                  *(f"  - {', '.join(entry['items'])}: {entry['title']}" for entry in metadata['issues'])]
     if metadata.get('gap_reasons'):
         lines += ['- Gaps left as they are. The next ruling judges the reasons:',
                   *(f'  - \x60{identity}\x60: {" ".join(reason.split())}' for identity, reason in metadata['gap_reasons'].items())]

@@ -55,3 +55,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-049](ADR-049-a-producer-whose-last-attempt-succeeded-takes-the-work-its-review-asks-for.md): A producer whose last attempt succeeded takes the work its review asks for
 - [ADR-050](ADR-050-agents-read-a-short-view-and-the-record-keeps-everything.md): Agents read a short view, and the record keeps everything
 - [ADR-051](ADR-051-a-checker-decides-what-blocks-a-review.md): A checker decides what blocks a review
+- [ADR-052](ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md): What a ticket leaves open gets a last look and becomes issues

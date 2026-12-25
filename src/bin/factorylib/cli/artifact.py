@@ -264,14 +264,15 @@ def _verdict(args):
 
 
 def _ruling(args):
-    """Publish a checker's ruling: one state for everything its dispatch owes (ADR-051)."""
+    """Publish a checker's ruling: one state for everything its dispatch owes (ADR-051, ADR-052)."""
     dispatch, paths, root = _submission.registered(args)
     if dispatch['role'] != CHECKER:
         raise Failure('invalid_dispatch', 'Only the checker of a round submits a ruling')
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_verdict', 'A ruling needs a short summary as its body')
-    fields = ruling_fields(dispatch, {key: dispatch[key] for key in _IDENTITY}, _read_json(args.items))
+    fields = ruling_fields(dispatch, {key: dispatch[key] for key in _IDENTITY}, _read_json(args.items),
+                           args.issues and _read_json(args.issues))
     return _publish_outcome(root, paths, fields, body, retry=True)
 
 
@@ -279,7 +280,7 @@ def _review_fields(paths, fields):
     """The findings or items of a review publication in their one form, whichever way it came in (A4)."""
     if fields['role'] == CHECKER:
         dispatch, _ = read_dispatch(Path(paths['dispatch']))
-        return fields.update(ruling_fields(dispatch, {}, fields.get('items')))
+        return fields.update(ruling_fields(dispatch, {}, fields.get('items'), fields.get('issues')))
     if is_checked(read_round(Path(paths['round']))[0]):
         fields['findings'] = check_findings(fields.get('verdict'), fields.get('findings'))
     elif 'findings' in fields:
@@ -356,5 +357,6 @@ def register(parser):
     action = actions.add_parser('ruling', help="a checker's states for the findings of a checked round")
     action.add_argument('dispatch', type=Path)
     action.add_argument('--items', type=Path, required=True, help='JSON array file with one item per state')
+    action.add_argument('--issues', type=Path, help='JSON array file of the issues a last look writes for the items that stay')
     action.add_argument('--body', required=True)
     action.set_defaults(handler=_ruling)

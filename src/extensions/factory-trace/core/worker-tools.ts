@@ -40,19 +40,25 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
     data_risk: z.boolean() }).strict()).optional()
     .describe('Every problem you found, once, with your own ids (F1, F2). Only in a round whose dispatch asks for findings.');
   const items = z.array(z.object({ id: text, state: z.enum(rulingStates), title: text, why: text, places: z.string(), fix: z.string(),
-    from: z.array(text), data_risk: z.boolean(), untestable: z.boolean(), rule: z.string().optional(), steps: z.string().optional(),
-    expected: z.string().optional(), actual: z.string().optional(), impact: z.string().optional() }).strict());
+    from: z.array(text), data_risk: z.boolean(),
+    untestable: z.boolean().optional().describe('Only for a gap that no test can show'), rule: z.string().optional(), steps: z.string().optional(),
+    expected: z.string().optional(), actual: z.string().optional(), impact: z.string().optional(),
+    serious: z.boolean().optional().describe('Only when your assignment asks for issues') }).strict());
+  const issues = z.array(z.object({ title: text, items: z.array(text).min(1), what: text, steps: z.string().optional(),
+    expected: z.string().optional(), actual: z.string().optional(), impact: text, done_when: text }).strict()).optional()
+    .describe('Only when your assignment asks for issues: one entry for each issue to write.');
 
   async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string, content?: string,
-    listed?: { flag: string; entries: unknown[] }) {
+    listed: Record<string, unknown[] | undefined> = {}) {
     const dispatch = activeDispatch();
     if (!dispatch || dispatch !== process.env.SOFTWARE_FACTORY_DISPATCH) throw new Error('No active pinned worker dispatch');
     const dir = body === undefined && content === undefined ? undefined : mkdtempSync(join(tmpdir(), 'factory-body-'));
     try {
-      if (dir && listed) {
-        const path = join(dir, 'entries.json');
-        writeFileSync(path, JSON.stringify(listed.entries), { mode: 0o600 });
-        args.push(listed.flag, path);
+      for (const [flag, entries] of Object.entries(listed)) {
+        if (!dir || !entries) continue;
+        const path = join(dir, `${flag.slice(2)}.json`);
+        writeFileSync(path, JSON.stringify(entries), { mode: 0o600 });
+        args.push(flag, path);
       }
       if (dir && content !== undefined) {
         const path = join(dir, 'evidence.md');
@@ -141,13 +147,13 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
     });
   }
   const verdict = z.enum(verdicts);
-  const listed = (entries?: unknown[]) => entries && { flag: '--findings', entries };
   if (checker) {
     host.registerTool({
       name: 'factory_submit_ruling', label: 'Submit ruling',
       description: 'Give every claim your assignment lists one state, in items. from names the findings an item decides, as your assignment writes them. Restate an open item under its own id. body is a short summary.',
-      parameters: z.object({ body: submission.body, items }).strict(),
-      execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'ruling', [], params.body, undefined, { flag: '--items', entries: params.items }),
+      parameters: z.object({ body: submission.body, items, issues }).strict(),
+      execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'ruling', [], params.body, undefined,
+        { '--items': params.items, '--issues': params.issues }),
     });
   } else if (fresh) {
     host.registerTool({
@@ -157,7 +163,8 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
       execute: (params, ctx) => {
         const args = evidence({ evidence_refs: params.evidence_refs.length ? params.evidence_refs : undefined,
           evidence_not_applicable: params.evidence_not_applicable });
-        return run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...args], params.body, undefined, listed(params.findings));
+        return run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...args], params.body, undefined,
+          { '--findings': params.findings });
       },
     });
   } else if (reviewer) {
@@ -167,7 +174,7 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
       parameters: z.object({ ...submission, verdict,
         evidence_not_applicable: z.string().min(1).optional(), findings }).strict(),
       execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content,
-        listed(params.findings)),
+        { '--findings': params.findings }),
     });
   } else {
     host.registerTool({

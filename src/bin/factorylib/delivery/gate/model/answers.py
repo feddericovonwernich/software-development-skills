@@ -10,11 +10,18 @@ from ....core import Failure
 
 ANSWER_FIELD = 'review_answer'
 APPROVE_ANSWER = 'Record this as my answer'
-KINDS = ('rounds', 'item', 'leftover')
+KINDS = ('rounds', 'item', 'leftover', 'look')
 # What an event of the ledger repeats of its request, by kind.
 _SUBJECT = {'rounds': ('gate', 'scope', 'round', 'rounds'),
             'item': ('gate', 'scope', 'round', 'ruling', 'item', 'answer'),
-            'leftover': ('ruling', 'item', 'goes')}
+            'leftover': ('ruling', 'item', 'goes'),
+            'look': ('round',)}
+# What an answer about a leftover that was looked at once more also binds: where its issue goes, and what was merged.
+_BOUND = ('repository', 'public', 'merged')
+
+
+def _names(request):
+    return _SUBJECT[request['kind']] + tuple(name for name in _BOUND if request['kind'] == 'leftover' and name in request)
 
 
 def _short(text):
@@ -61,16 +68,23 @@ def decided_item(found, link, identity, decision, adr):
                 decision=decision['number'], adr=decision['adr'])
 
 
+def look_waiver(status):
+    """What the owner's word to close a ticket without its last look binds. status: the look's own, or None."""
+    if not status or status['next']['action'] != 'exhausted':
+        raise Failure('answer_not_due', 'A ticket closes without its last look only once the budget of its checker has ended')
+    return dict(kind='look', round=status['round'])
+
+
 def owner_answer(request, sequence, key, approval):
     """The ledger event of an approved request."""
-    return dict({name: request[name] for name in _SUBJECT[request['kind']]}, schema=1, sequence=sequence, kind=request['kind'],
+    return dict({name: request[name] for name in _names(request)}, schema=1, sequence=sequence, kind=request['kind'],
                 request=key, approval=approval)
 
 
 def check_owner_answer(event, request):
     """Whether an event of the ledger is what its approved request says."""
     approval = event.get('approval')
-    if (event['kind'] != request.get('kind') or any(event[name] != request.get(name) for name in _SUBJECT[event['kind']])
+    if (event['kind'] != request.get('kind') or any(event.get(name) != request.get(name) for name in {*_names(event), *_names(request)})
             or not isinstance(approval, dict) or approval.get('session') != request['session'] or not approval.get('call')
             or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
         raise Failure('invalid_answers', "An owner's answer does not match its request")

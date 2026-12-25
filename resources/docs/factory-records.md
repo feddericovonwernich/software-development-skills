@@ -62,12 +62,14 @@ What the owner lets the factory do without asking is kept per project. The owner
 | `commit`, `push`, `pull-request` | commit approved work, push its branch, open its pull request |
 | `merge` | merge a reviewed ticket, or a planning pull request, whose approved checks are green |
 | `next-ticket` | start the next ready ticket |
+| `file-issues` | file what a closed ticket's reviews left open as issues, except what the owner decides about |
 
 - The answer is `allowed`, `ask` or `owner`, with `reason` and `next`. Without a grant for the project or for that ticket, after a withdrawal, or with a record that differs from the ledger, it is `ask`. A ledger that cannot be read allows nothing: the command fails. `owner` means that no permission can cover it: `new-credentials`, `new-live-service`, `unrecoverable-deletion`, `weaken-gate`, `bypass-protection`.
 - Nothing else grants: not a dispatch, a brief, a journal, an intake, an ADR, a note or an earlier answer. Never edit `standing-permissions.md` or the ledger. Removing a name from the file by hand takes that permission away; adding one gives nothing.
 - The coordinator asks with `permission request SLUG --grant NAME`, presents `data.form` through the native ask, and applies the answer with `permission apply SLUG --request SHA`. `--ticket ID` limits it to those tickets of this run. `permission withdraw SLUG NAME --reason TEXT` takes one back at once, without a form.
 - Another clone of the project does not have the ledger, so there the answer is `ask` until the owner confirms the form once.
 - `next-ticket` also needs [the confirmed intake](#the-confirmed-intake).
+- `file-issues` holds for the GitHub repository on its form, while that is no more public than it was then. For a project that is the repository of the planning checkout; for a ticket, the one of its delivery. Where there is none with issues, it cannot be granted (`no_issue_repository`).
 - The rules of each action are with the action: commits and publication in [git-workspace-delivery](../skills/software-development/git-workspace-delivery/SKILL.md), decisions and model logins in the [shared workflow](../skills/software-development/sdlc-orchestrator/workflow.md).
 
 ## The confirmed intake

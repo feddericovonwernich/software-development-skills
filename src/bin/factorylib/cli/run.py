@@ -1,6 +1,7 @@
 """Pin, inspect, and validate delivery runs on resume."""
 
 from contextlib import nullcontext
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from ..core import Failure, component, resource, result
 from ..delivery.assignment import read_dispatch
 from ..delivery.ticket import (
     RECOGNIZED_OUTCOMES, accepts_outcome, assigned_attempt, assignment_identity, correction_scope, delivery_access,
-    effects_unknown, initial_ownership, owner_assigned, read_brief, read_ticket_dispatch, require_advancing,
+    effects_unknown, initial_ownership, new_look_pin, owner_assigned, read_brief, read_ticket_dispatch, require_advancing,
     require_assigned_owner, require_assigned_record, require_brief_writer, require_independent,
     require_latest_assignment, require_markdown, require_pinned_brief, require_pinned_intake, require_pinned_run,
     require_replacement_owner, require_resumable_brief, require_successor_pin, retry_findings,
@@ -127,6 +128,7 @@ def init(args):
                                                   'ownership': history,
                                                   'planning': planning,
                                                   **({'intake': intake} if intake else {}),
+                                                  **({'last_look': new_look_pin(datetime.now(timezone.utc))} if data['factory_run'] else {}),
                                                   'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
     return {**opened, **({'intake': {**intake, 'confirmation': confirmation}} if intake else {})}
 
