@@ -8,10 +8,11 @@ from unittest.mock import patch
 from support.continuity import bind
 from support.execution import authority
 from support.handoff import digest, metadata
-from support import transcripts
+from support import ROOT, transcripts
 from support.publishing import PublishingFixture
 from verification import processes
 
+FIXER_CHECK = (ROOT / 'resources/skills/software-development/sdlc-orchestrator/references/checked-review/fixer-check.md').read_text().strip()
 QUOTED = 'tests/test_summary.py:1 says "assert summary([]) == 0".'
 
 

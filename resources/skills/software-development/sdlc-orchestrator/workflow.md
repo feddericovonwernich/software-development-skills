@@ -419,7 +419,7 @@ Keep dispatches, outcomes, immutable artifact/evidence captures, brief, round re
 - `templates/test-matrix.md`
 - `templates/final-verification-report.md`
 - `references/reviewer-prompts.md`
-- `references/checked-review/`: what the factory puts in the dispatches of a checked round (how to review, what may be carried on, how to sort)
+- `references/checked-review/`: what the factory puts in the dispatches of a checked round (how to review, what may be carried on, how to sort, what a fixer checks before it finishes)
 - `references/fix-agent-prompts.md`
 - `references/tickets-system-integration.md`
 - `references/worked-example.md`

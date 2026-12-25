@@ -1,7 +1,7 @@
 """A checked round through the CLI: the lane, its order, its closed snapshot and what each surface answers (ADR-051)."""
 from pathlib import Path
 
-from support.checked import CheckedFixture, finding, item, ref
+from support.checked import FIXER_CHECK, CheckedFixture, finding, item, ref
 from support.handoff import digest, metadata
 
 
@@ -45,6 +45,18 @@ class CheckedRoundTest(CheckedFixture):
         self.assertEqual((fields['ruling']['blocks'], fields['ruling']['gaps']), (['T1'], ['T2']))
         self.assertIn('T1 [BLOCK] Item T1', text)
         self.assertIn('T2 [GAP] Item T2', text)
+
+    def test_a_fixer_of_a_code_ruling_goes_through_its_tests_again(self):
+        """A new test that refuses a correct product cost another review round."""
+        tests = self.round_of_tests()
+        self.both(tests)
+        self.rule(tests)
+        code = self.round_of_code()
+        a, _ = self.both(code, a='REQUEST_CHANGES')
+        self.rule(code, [item('C1', 'BLOCK', ref(a))])
+        fixer = self.prepare_lane(self.producing('code'), 'fixer')
+        text = Path(fixer['dispatch']).read_text()
+        self.assertLess(text.index('C1 [BLOCK] Item C1'), text.index(FIXER_CHECK))
 
     def test_a_blocked_verdict_keeps_its_disposition_route(self):
         """N1, C2: BLOCKED says the review could not be done. Its disposition routes the round and authorizes the correction."""
@@ -110,7 +122,8 @@ class CheckedRoundTest(CheckedFixture):
         self.open_review('tests', self.last_inputs, violation='gaps_unanswered')
         self.assertIn('Dispatch a fixer', self.next()['reason'])
         self.prepare_lane(self.producing('tests'), 'author', status=1, violation='fixer_required')
-        self.produce('tests', role='fixer', evidence=self.evidence)
+        fixer = self.produce('tests', role='fixer', evidence=self.evidence)
+        self.assertIn(f'The next ruling judges the reason.\n\n{FIXER_CHECK}', Path(fixer['dispatch']).read_text())
         self.open_review('tests', self.last_inputs, violation='gaps_unanswered')
         self.produce('tests', role='fixer', reasons={'T1': 'The product cannot return less than zero.'}, evidence=self.evidence)
         path = self.open_review('tests', self.last_inputs)

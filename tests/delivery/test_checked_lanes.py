@@ -5,7 +5,7 @@ from factorylib.cli import _checked, _lanes, _review_status
 from factorylib._layout import layout
 from factorylib.delivery.retry import reset_lane
 from factorylib.delivery.ticket import read_brief
-from support.checked import CheckedFixture, finding, item, ref
+from support.checked import FIXER_CHECK, CheckedFixture, finding, item, ref
 from support.handoff import digest, metadata
 
 
@@ -208,6 +208,14 @@ class CheckedSlicesTest(CheckedFixture):
         self.gate(path)
         author = self.prepare_lane(self.producing('code', 'slice-01'), 'author')
         self.assertNotIn('P1', Path(author['dispatch']).read_text())
+
+    def test_a_fixer_of_a_plan_is_told_nothing_about_tests(self):
+        path = self.round_of_plan('plan')
+        a, _ = self.both(path, a='REQUEST_CHANGES')
+        self.rule(path, [item('P1', 'BLOCK', ref(a))])
+        text = Path(self.prepare_lane(self.producing('tests', 'plan'), 'fixer')['dispatch']).read_text()
+        self.assertIn('P1 [BLOCK] Item P1', text)
+        self.assertNotIn(FIXER_CHECK, text)
 
     def review_slice(self, scope, *ruling):
         inputs, self.evidence = self.version_of(scope, of_slice=True)

@@ -362,6 +362,9 @@ def producer_inputs(opened, brief, fields, metadata):
         text += ('\n\nFor each gap change or add a test that fails for the wrong product it describes. Do not answer that the code '
                  'review will check it. A gap you leave as it is needs its reason: pass it with your submission as gap_reasons, '
                  f"by id ({', '.join(found['gaps'])}). The next ruling judges the reason.")
+    if metadata['role'] == 'fixer' and fields['scope'] != 'plan':
+        from ._lane_inputs import shipped_text
+        text += f"\n\n{shipped_text('fixer-check')}"
     return text
 
 

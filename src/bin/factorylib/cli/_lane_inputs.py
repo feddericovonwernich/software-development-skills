@@ -32,7 +32,7 @@ Merge the same or closely related problems into one item, and name every place i
 _LATER_ROUND = '''This is a later round. For each BLOCK and GAP item, check whether the current version resolves it (changes.diff shows what changed). Add a new item only if a change caused it, or if it is serious and you can show it by the rule above. Settled items (LATER, WRONG, UNPROVEN, CLOSED) stay settled unless there is new evidence, or a change undid what settled them.'''
 
 
-def _text(name):
+def shipped_text(name):
     return resource(f'{_TEXTS}{name}.md').read_text(encoding='utf-8').strip()
 
 
@@ -182,7 +182,7 @@ def instructions(opened, brief, fields, metadata, target):
     root = Path(opened['delivery_root'])
     role = metadata['role']
     if role not in ('contextual-a', CHECKER):
-        return f"\n\n{_text('review-full')}\n\n{_FINDINGS}"
+        return f"\n\n{shipped_text('review-full')}\n\n{_FINDINGS}"
     state = _checked.state(opened, brief, fields, target['round'])
     standing, owes = state['standing'], state['owes']
     sources = metadata['lane_inputs'] = []
@@ -197,7 +197,7 @@ def instructions(opened, brief, fields, metadata, target):
         if owes['carried']:
             sources.append(_keep(root, target, CARRIED_GAPS, _carried(fields, owes['carried']),
                                  'Gaps an earlier review left open'))
-        return f"\n\n{_text('review-narrow' if ruled else 'review-full')}\n\n{_FINDINGS}"
+        return f"\n\n{shipped_text('review-narrow' if ruled else 'review-full')}\n\n{_FINDINGS}"
     metadata['owes'] = _owed(owes)
     sources.append(_keep(root, target, CLAIMS, _claims(fields, owes), 'What this ruling owes a state'))
     sources += [_original(root, item['outcome'], item['sha256'], f"Verdict of {item['role']}, round {item['number']}")
@@ -211,5 +211,5 @@ def instructions(opened, brief, fields, metadata, target):
     later = f'\n\n{_LATER_ROUND}' if ruled else ''
     return (f"\n\nYou are the checker. Two reviewers looked at one version. You decide which of their problems block this "
             f"decision. You did not write the version or the reviews, and you owe nothing to either side.\n\n"
-            f"## What blocks\n\n{_text(f'carry-{kind}')}\n\n{_CHECK}\n\n## States\n\n{_text('sort')}{later}\n\n"
+            f"## What blocks\n\n{shipped_text(f'carry-{kind}')}\n\n{_CHECK}\n\n## States\n\n{shipped_text('sort')}{later}\n\n"
             f"{_submit(owes['prefix'])}")
