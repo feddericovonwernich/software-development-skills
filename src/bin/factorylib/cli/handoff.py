@@ -118,10 +118,10 @@ def _evidence(items, root):
             raise Failure('invalid_evidence', 'Evidence is missing or its digest changed')
 
 
-def _validate_verdict(metadata, body, root, dispatch, checked):
+def _validate_verdict(metadata, body, root, dispatch, checked, accepted=False):
     """Refuse a verdict or ruling that is not what its round asks for. checked: whether a checker rules on it (ADR-051).
-    What the factory gave the lane must still be what it read, whenever its outcome counts."""
-    if checked or metadata['role'] == CHECKER:
+    Until it is accepted, what the factory gave the lane must still be what it read. A later loss changes nothing it read."""
+    if not accepted and (checked or metadata['role'] == CHECKER):
         from ._review_packet import lane_sources
         try:
             list(lane_sources(dict(dispatch=dispatch)))
@@ -173,7 +173,7 @@ def _read(path, assignment, attempt, worktree=None):
         _independent(opened, brief, identity['writer'])
         root = Path(opened['delivery_root'])
         if identity['role'] in _REVIEWERS:
-            _validate_verdict(metadata, body, root, paths['dispatch'], is_checked(fields))
+            _validate_verdict(metadata, body, root, paths['dispatch'], is_checked(fields), 'outcome_sha256' in entry)
         else:
             evidence = metadata.get('evidence', [])
             _evidence(evidence, root)

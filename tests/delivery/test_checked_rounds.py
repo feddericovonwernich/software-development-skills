@@ -135,6 +135,9 @@ class CheckedRoundTest(CheckedFixture):
         checker = self.prepare_lane(path, 'checker')
         claims = Path(checker['dispatch']).with_name('claims.md')
         given, items = claims.read_text(), [item('T1', 'LATER', ref(a))]
+        claims.write_text('other')
+        self.reserve(checker, status=1, violation='invalid_manifest')
+        claims.write_text(given)
 
         def changed(call, **expected):
             claims.write_text(given.replace('contextual-a', 'fresh-b'))
@@ -147,11 +150,7 @@ class CheckedRoundTest(CheckedFixture):
         claims.write_text('other')
         self.call('dispatch', 'settle', checker['dispatch'], '--authorized', '--reason', 'Its claims changed', '--writer-inactive',
                   '--digest', digest(Path(checker['outcome'])))
-        checker = self.prepare_lane(path, 'checker')
-        claims = Path(checker['dispatch']).with_name('claims.md')
-        given = claims.read_text()
-        self.rule(path, items, prepared=checker)
-        changed(lambda **expected: self.gate(path, **expected))
+        self.rule(path, items)
         self.gate(path)
 
     def test_a_checked_review_is_told_where_its_problems_go(self):

@@ -66,17 +66,23 @@ class CheckedClosureTest(CheckedFixture):
         self.end('T2', '--issue', self.create_issue(written['body']))
         self.cli('schedule', 'release')
 
-    def test_closure_reads_again_what_a_lane_was_given(self):
-        """The gate was checked long before: a claims file changed since then says that the ruling answered something else."""
-        tests, code = self.reviewed()
-        claims, = Path(code).parent.glob('review/checker/*/claims.md')
-        given = claims.read_text()
-        for identity in ('T1', 'T2', 'T3'):
-            self.end(identity, '--with-owner')
-        self.close_checked(tests, code)
-        claims.write_text(given + 'Nothing else is owed.\n')
-        self.close_checked(tests, code, status=1)
-        claims.write_text(given)
+    def test_a_lost_file_of_an_accepted_ruling_stops_nothing(self):
+        """An accepted ruling cannot be retired, so its lost claims file once stopped the fixer, every review and closure."""
+        def lose(path):
+            claims, = Path(path).parent.glob('review/checker/*/claims.md')
+            claims.unlink()
+        rejected = self.rejected('first')
+        lose(rejected)
+        self.assertEqual(self.next()['action'], 'correct')
+        tests = self.round_of_tests('second', role='fixer')
+        self.both(tests)
+        self.rule(tests, [item('T1', 'CLOSED')])
+        code = self.round_of_code()
+        self.both(code)
+        self.rule(code)
+        self.gate(code)
+        lose(tests)
+        lose(code)
         self.close_checked(tests, code)
 
     def search_stops_early(self):
