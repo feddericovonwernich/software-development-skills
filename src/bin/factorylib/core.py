@@ -1,6 +1,8 @@
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
+import pickle
 import re
 
 try:
@@ -54,9 +56,18 @@ def component(value):
     return value
 
 
+@lru_cache(maxsize=1024)
+def _parsed(text):
+    return pickle.dumps(yaml.load(text, Loader=UniqueSafeLoader))
+
+
 def parse_frontmatter(text):
-    """The YAML frontmatter of any record, refusing duplicate keys. Record publication compares it."""
-    return yaml.load(text, Loader=UniqueSafeLoader)
+    """The YAML frontmatter of any record, refusing duplicate keys. Record publication compares it.
+
+    One check of a long delivery reads the same records many times. The files are read every time, but equal text is
+    parsed once, and every caller gets a value of its own.
+    """
+    return pickle.loads(_parsed(text))
 
 
 def load_note(path, *, raw=None):
