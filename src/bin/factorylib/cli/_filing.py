@@ -89,7 +89,7 @@ def _require_coordinator(opened):
 
 def _shown(found):
     record = found.opened['record']
-    issues = [dict(title=issue['title'], body=issue['body'], items=issue['items'], allowed_by=issue['basis'], waits=issue['waits'] and dict(
+    issues = [dict(title=issue['title'], body=issue['body'], items=issue['items'], allowed_by=issue['allowed_by'], waits=issue['waits'] and dict(
         issue['waits'], next=[f'review answer-request {record} --leftover {name} --goes {goes}' for name, goes in issue['waits']['answers'].items()]))
         for issue in found.issues]
     if found.where is None:

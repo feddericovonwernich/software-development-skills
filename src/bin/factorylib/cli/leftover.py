@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from . import _checked, _durable, _last_look, _ledger
+from . import _checked, _delegations, _durable, _last_look, _ledger
 from .. import runtime
 from .._layout import layout
 from ..core import Failure, component, result
@@ -141,7 +141,7 @@ def _view(opened, brief, entry):
     return dict(id=item['id'], state=item['state'], title=item['title'], data_risk=item['data_risk'],
                 serious=item.get('serious', False), ruling=entry['ruling'],
                 decision=f"{entry['gate']}/{entry['scope']}", end=end, goes=entry['goes'], filed_before=entry['filed_before'],
-                marker=marker_of(opened, brief)(item['id']), next=following)
+                marker=marker_of(opened, brief)(item['id']), next=following, **_delegations.credited((entry['answer'] or {}).get('approval') or {}))
 
 
 def views(opened, brief):

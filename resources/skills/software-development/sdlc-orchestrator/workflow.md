@@ -249,6 +249,8 @@ Without `decide`, an implementation decision that belongs to the owner goes to t
 
 Which decisions are material is your judgment, and leaving one unrecorded is a review finding. This covers how to build the confirmed scope. It never covers what the owner wants built, acceptance criteria, or anything that stays the owner's whatever the record says.
 
+The owner can let a delegate answer for them. Write "the owner's delegate" in ADRs, reports, commits and issues, never their name.
+
 ### Who approves a round
 
 In a factory run a **checker** decides what blocks `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slice-NN` and `code/ticket` (ADR-051). Both reviewers report first, whatever the first one says. The checker, a third session on its own seat, then gives every finding a state, and its ruling alone approves the round or sends it to correction. Its approval stands although a reviewer asks for changes. Nothing else of the decision starts while its checker is unfinished. Architecture, `code/cumulative`, documentation, final and light rounds, and every standalone delivery, need the approval of each of their reviewers. Below, "both approvals", "both reviewers approve" and "both verdicts" mean what approves the round in question; downstream dispatches still receive both original verdicts, and the ruling with them.

@@ -143,11 +143,11 @@ test('message channels admit only exact returned forms, with reset and legacy de
     const { host, fire } = neutralHost();
     installCustomerChannel(host, channel);
     const ask = (html: string) => fire('beforeToolCall', { toolName: 'ask', input: { html } }, { cwd: '/' })[0];
-    for (const [kind, domain, action] of [['Permission', 'permission', 'form'], ['Retry', 'retry', 'reset-form'],
+    for (const [kind, domain, action] of [['Permission', 'permission', 'form'], ['Delegate', 'delegate', 'form'], ['Retry', 'retry', 'reset-form'],
       ['Legacy', 'execution', 'legacy-form']] as const) {
       form = `<form><p>${kind} request ${digest}</p><p>demo / T-1</p></form>`;
       calls.length = 0;
-      if (channel === 'message' && kind !== 'Permission') {
+      if (channel === 'message' && !['Permission', 'Delegate'].includes(kind)) {
         expect(await ask(form)).toMatchObject({ action: 'deny' });
         expect(calls).toEqual([]);
       } else {

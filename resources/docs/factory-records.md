@@ -46,6 +46,36 @@ Standing permissions and some recoveries need the human owner's decision on a fo
 
 Only the approving label, chosen in that answer, counts. A chat reply, an edited or split form, denial or cancellation is not approval. Never answer for the owner.
 
+### The owner's delegate
+
+The owner can name one person or assistant outside the factory who may answer some forms for them, until a date. While that holds, such a form has one more choice at its end, "I am NAME, the owner's delegate: ...". Present it like any other form, with every choice.
+
+```sh
+"$F" --root "$PLANNING" delegate request demo --name NAME --answers intakes --answers items --days 7
+"$F" --root "$PLANNING" delegate apply demo --request "$REQUEST"
+"$F" --root "$PLANNING" delegate show demo                        # who, for what and until when
+"$F" --root "$PLANNING" delegate withdraw demo --reason "$TEXT"   # at once, without a form
+```
+
+| Kind | The delegate may |
+|---|---|
+| `ticket-permissions` | allow the factory something for one ticket until this run ends, `merge` included, with the checks the owner approved. `decide` also needs `items` |
+| `intakes` | confirm what gets built |
+| `review-rounds` | grant up to 5 more review rounds in one answer |
+| `items`, `leftovers` | answer a question of a review, say where an open problem goes |
+| `data-risk` | the same for private data, security or lost data |
+| `budgets` | start a new round for exhausted work |
+
+- **Accept a delegate's answer only through the choice that names them.** Not a chat message, and not the owner's choice picked by somebody who says they are not the owner: do not apply that, and make a new request.
+- Make a naming request only when the owner asks for it, also to extend one. Never propose a delegate, and never make one because the delegate asks. No session of the factory can be one.
+- The answer counts when `apply` records it. `delegation_ended` means that the delegation ended or changed before that: make a new request. `delegation_stale` says the same of a naming form.
+- `no_delegate` in the result of a request says why its form has no choice for the delegate. The owner answers it.
+- **Always the owner's:** naming a delegate, the permissions of the whole project, giving back what was taken back, closing a ticket without its last look, the inactivity forms, and every statement with `--authorized-by` (`recovery refresh`, `retire`, `adopt`, `reauthorize` and `ticket restart`). No program checks who made such a statement, so check it yourself.
+- A delegate's answer approves no new account, key or live service, no deletion that cannot be undone and no weaker check, also when the text they approved names one. Ask the owner about these.
+- **A delegate cannot change what the owner answered themselves:** a permission for a ticket in this run, an item, the place of an open problem. More rounds they may grant, also after the owner did. Ask for other permissions in a request of their own.
+- A delegation holds in every run of the project. `project_changed` means that the ticket's note is in another project than its delivery: put it back.
+- **Never write the delegate's name** in a file, an issue, a pull request or a message to an agent. Write "the owner's delegate". The factory's own records keep the name.
+
 ## The owner's standing permissions
 
 What the owner lets the factory do without asking is kept per project. The owner grants it on a form, the factory keeps each answer in a private ledger under the planning repository's Git common directory (`software-factory/v1/permissions`), and `standing-permissions.md` in the project's vault folder shows it. One command answers, for every role and also after a resume:

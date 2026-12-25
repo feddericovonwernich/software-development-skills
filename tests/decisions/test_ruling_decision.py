@@ -137,7 +137,7 @@ class RulingDecisionTest(unittest.TestCase):
 
     def test_an_answered_question_gets_another_state(self):
         owed = owes(items=[dict(id='T1-1', state='OWNER')], answered=['T1-1'])
-        self.refused('ruling_incomplete', check_ruling, owed, [item('T1-1', 'OWNER')], says='owner answered')
+        self.refused('ruling_incomplete', check_ruling, owed, [item('T1-1', 'OWNER')], says='There is an answer to T1-1')
         self.assertEqual(check_ruling(owed, [item('T1-1', 'BLOCK')])[0]['state'], 'BLOCK')
 
 

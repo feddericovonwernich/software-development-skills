@@ -16,11 +16,11 @@ from .intake import (
     REPLAY_OWNER, intake_of, intake_violations, replay_owner, scope_violations, source_intake_id,
 )
 from .confirmation import (
-    CONFIRM, CONFIRM_FIELD, answered, changed_lines, check_confirmation_event, confirmation_answer, confirmation_asks, confirmation_event, confirmed_text,
+    CONFIRM, CONFIRM_FIELD, answered, changed_lines, check_confirmation_event, confirmation_answer, confirmation_asks, confirmation_event, confirmed_text, by_owner, delegable_confirmation,
     fitting, form_text, how_to_confirm, misplaced_parts, require_same_scope, text_digest, unconfirmation_event,
 )
 from .readiness import (
-    RESUMABLE, ROLES, admit_planning, planning_holds,
+    RESUMABLE, ROLES, admit_planning, pinned_project, planning_holds,
     canonical_epic_violations, checklist_violations, epic_parent_violations, is_process_improvement,
     names_ticket, parent_epic, pi_evidence_violations, pi_feedback_entries, planning_ticket, readiness_template,
     registered_type, replay_required, resumes, scenario_violations, ticket_content_judgments, ticket_content_violations,
@@ -51,11 +51,17 @@ from .bootstrap import (
     bootstrap_types, default_types, new_project, require_project_identity, require_reuse_root_alone,
     require_scaffold, require_workspace_slug, strictly_inside,
 )
+from .delegation import (
+    ANSWERS, DELEGATED_ROUNDS, MOST_DAYS, NAME_DELEGATE, NAMING_FIELD, USUAL_DAYS, answered_by, answerer, attributed, check_delegation_event, damaged_delegations, delegate_label,
+    DELEGATE_LIMITS, delegate_name, delegate_note, delegated_answers, delegation, delegation_end, delegation_event,
+    end_delegation, form_choices, given_by, moment, named_as_asked, offer, personal,
+    require_fresh_naming, shown_moment, with_delegate, within,
+)
 from .content import (
     counters_only, intake_confirmed, permission_record_project, planning_kind, planning_problems,
 )
 from .permissions import (
-    APPROVE, FIELD, FILE_ISSUES, OWNER_ONLY, PERMISSIONS, applied_grant, check_permission_event, file_answer, form_facts,
+    APPROVE, FIELD, FILE_ISSUES, OWNER_ONLY, PERMISSIONS, applied_grant, check_permission_event, delegable_grant, file_answer, form_facts,
     grant_event, issue_repository, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names, permission_state, record_body,
     record_fields, record_standing, record_view, record_write, require_fresh_request, start_answer, withdrawal_event,
     without_ticket_grant,

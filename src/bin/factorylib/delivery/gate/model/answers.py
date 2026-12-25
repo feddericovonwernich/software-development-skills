@@ -7,6 +7,7 @@ implementation decision can also be answered by a decision recorded with its ADR
 import re
 
 from ....core import Failure
+from ....planning import DELEGATED_ROUNDS, attributed, given_by, personal
 
 ANSWER_FIELD = 'review_answer'
 APPROVE_ANSWER = 'Record this as my answer'
@@ -65,7 +66,35 @@ def decided_item(found, link, identity, decision, adr):
         raise Failure('invalid_answer', 'Record the decision that answers this item after the ruling that asks, with its ADR '
                                         '(decision record)')
     return dict(kind='item', ruling=ruling, item=identity, answer=f"{decision['question']}\n\n{adr.strip()}",
-                decision=decision['number'], adr=decision['adr'])
+                decision=decision['number'], adr=decision['adr'], **given_by(decision.get('approval')))
+
+
+def _by_the_owner(subject, answers):
+    """Whether the owner themselves answered the same before. An item keeps its id from one ruling to the next, and where a leftover
+    goes is asked by that id alone. Rounds only add up, so more of them replace nothing."""
+    same = {'item': ('gate', 'scope', 'item'), 'leftover': ('item',)}[subject['kind']]
+    return any(answer['kind'] == subject['kind'] and 'decision' not in answer and personal(answer.get('approval'))
+               and all(answer[name] == subject[name] for name in same) for answer in answers)
+
+
+def require_not_the_owners(event, decision, answers):
+    """Refuse a decision, taken with the permission of the owner's delegate, that would replace what the owner answered themselves."""
+    if not personal(decision.get('approval')) and _by_the_owner(event, answers):
+        raise Failure('owner_answer_required', f"The owner answered {event['item']} themselves before, so only they change that")
+
+
+def delegable_answer(request, data_risk, answers=()):
+    """What a delegation must hold for its delegate to give this answer: (its kinds, ''), or ([], why only the owner can).
+    data_risk: whether the item is about private data, security or lost data; answers: those the delivery has recorded."""
+    if request['kind'] == 'look':
+        return [], 'Only the owner closes a ticket without its last look'
+    if request['kind'] == 'rounds':
+        if request['rounds'] > DELEGATED_ROUNDS:
+            return [], f'Only the owner grants more than {DELEGATED_ROUNDS} review rounds in one answer'
+        return ['review-rounds'], ''
+    if _by_the_owner(request, answers):
+        return [], 'The owner answered this themselves before, so only they change it'
+    return ['data-risk' if data_risk else {'item': 'items', 'leftover': 'leftovers'}[request['kind']]], ''
 
 
 def look_waiver(status):
@@ -86,6 +115,7 @@ def check_owner_answer(event, request):
     approval = event.get('approval')
     if (event['kind'] != request.get('kind') or any(event.get(name) != request.get(name) for name in {*_names(event), *_names(request)})
             or not isinstance(approval, dict) or approval.get('session') != request['session'] or not approval.get('call')
+            or not attributed(approval, request)
             or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
         raise Failure('invalid_answers', "An owner's answer does not match its request")
 

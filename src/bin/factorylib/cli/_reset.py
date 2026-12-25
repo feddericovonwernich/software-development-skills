@@ -7,7 +7,7 @@ from pathlib import Path
 import secrets
 from types import SimpleNamespace
 
-from . import _approval, _durable, journal
+from . import _approval, _delegations, _durable, _permissions, journal
 from . import _progress, _reconcile, objective, retry
 from . import _runtime
 from .._layout import layout
@@ -21,7 +21,7 @@ from ..delivery.retry import (
     reset_pin, reset_subject, reset_target, reset_text,
 )
 from ..delivery.ticket import read_brief, require_resumable_status
-from ..planning import read_note
+from ..planning import read_note, with_delegate, within
 from .round import locked
 from .schedule import _ownership
 
@@ -38,7 +38,8 @@ def _encode(data):
 
 
 def _form(data, key):
-    return (f'<form><p>Retry request {key}</p><p>{data["ticket"]} / {data["prerequisite"]} / {data["step"]} '
+    offered = data.get('delegate')
+    form = (f'<form><p>Retry request {key}</p><p>{data["ticket"]} / {data["prerequisite"]} / {data["step"]} '
             f'— run {data["run"]}, attempt {data["ticket_attempt"]}. Historical stalls: {data["stalls"]}.</p>'
             f'<p>Reason: {escape(data["reason"])}</p><p>Recovery plan: {escape(data["plan"])}</p>'
             f'{_lane(data)}<p>Renew ordinary attempts, one strategy and one model escalation within policy. '
@@ -46,6 +47,7 @@ def _form(data, key):
             f'<fieldset><legend>Start retry round {data["round"]}?</legend>'
             '<label><input type="radio" name="retry_reset" value="deny" checked>Keep blocked</label>'
             f'<label><input type="radio" name="retry_reset" value="approve">{_APPROVE}</label></fieldset></form>')
+    return with_delegate(form, offered, field='retry_reset', label=_APPROVE)
 
 
 def _lane(data):
@@ -147,23 +149,26 @@ def reset(args):
                 folder = _durable._private(root / 'retry-requests', True)
                 state.update(reason=_text(args.reason), plan=_text(args.recovery_plan), nonce=secrets.token_hex(16),
                              offset=Path(state['session']).stat().st_size)
+                offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.delivery_project(opened), lambda: (['budgets'], ''))
+                state.update(offered)
                 raw = _encode(state)
                 request = _digest(raw)
                 _durable._publish(folder / f'{request}.json', raw)
-                return dict(request=request, form=_form(state, request))
+                return dict(request=request, form=_form(state, request), **alone)
             request = _request(root, args.request)
             check_reset_fresh(request, state)
-            approval = _approval.verify(Path(state['session']), _form(request, args.request), request['offset'],
-                                        field='retry_reset', label=_APPROVE)
-            directory = root / 'retries' / key
-            with retry._lock(directory, create=True):
-                records = retry._records(directory, key)
-                event = reset_event(state, len(records) + 1, args.request, approval)
-                verify_event(directory, event, records)
-                retry._state([*records, event])
-                _durable._publish(directory / f'record-{event["sequence"]:06}.md',
-                                  render(event, '# Owner-approved retry round\n').encode())
-                return event
+            offered, directory = request.get('delegate'), root / 'retries' / key
+            with _delegations.fenced(opened['planning_root'], lambda: _permissions.delivery_project(opened), offered) as standing:
+                approval = _approval.verify(Path(state['session']), _form(request, args.request), request['offset'],
+                                            field='retry_reset', label=_APPROVE, offered=offered, standing=standing)
+                title = f'Retry round approved by {within(approval)}' if approval.get('delegate') else 'Owner-approved retry round'
+                with retry._lock(directory, create=True):
+                    records = retry._records(directory, key)
+                    event = reset_event(state, len(records) + 1, args.request, approval)
+                    verify_event(directory, event, records)
+                    retry._state([*records, event])
+                    _durable._publish(directory / f'record-{event["sequence"]:06}.md', render(event, f'# {title}\n').encode())
+            return event
 
 
 def show(args):

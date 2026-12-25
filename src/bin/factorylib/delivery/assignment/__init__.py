@@ -56,7 +56,7 @@ from .model import (
     # The last look at what the reviews left open (ADR-052)
     STAYS, check_last_look, owner_decides,
     # Session names (ADR-044)
-    coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
+    coordinator_label, coordinator_name, factory_writer, names_session, owner_name, session_name,
 )
 from .records import (
     check_receipt_path, check_receipt_sequences, check_receipt_text,

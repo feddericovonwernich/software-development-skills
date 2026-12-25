@@ -12,6 +12,7 @@ COMMANDS = {
     'closure': 'cli.closure',
     'continuity': 'cli.continuity',
     'decision': 'cli.decision',
+    'delegate': 'cli.delegate',
     'dispatch': 'cli.dispatch',
     'docs': 'cli.docs',
     'evidence': 'cli.evidence',

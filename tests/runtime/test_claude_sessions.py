@@ -13,13 +13,14 @@ from unittest.mock import patch
 from support.cli import FACTORY
 from support.continuity import StructuredHerdr
 from support.ticket import refuses
-from support.transcripts import claude_answer, claude_ask, claude_header, claude_typed, write
+from support.transcripts import KEEP, claude_answer, claude_ask, claude_asked, claude_header, claude_typed, write
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib import runtime
 from factorylib.cli import _approval
 from factorylib.core import Failure
 from factorylib.delivery import ticket as model
+from factorylib.planning import with_delegate
 
 SESSION = '11111111-2222-4333-8444-555555555555'
 OTHER = '66666666-7777-4888-8999-000000000000'
@@ -179,6 +180,26 @@ class ClaudeOwnerApprovalTest(StructuredHerdr, unittest.TestCase):
                      claude_answer(SESSION, self.planning, FORM, LABEL)])
         approval = _approval.verify(path, FORM, offset, field=FIELD, label=LABEL)
         self.assertEqual((approval['session'], approval['call']), (str(path), 'toolu_01'))
+
+    def test_the_choice_of_a_delegate_needs_every_choice_of_the_form(self):
+        """O-L9: the coordinator writes the options here, so one of them can be missing. ADR-053."""
+        offered = dict(name='Robin', delegation=1, kinds=['items'])
+        events = [dict(kind='delegation', name='Robin', sequence=1, answers=['items'], until='9999-01-01T00:00:00Z')]
+        form = with_delegate(f'<form><fieldset><label><input value="deny">{KEEP}</label><label><input value="approve">{LABEL}</label></fieldset></form>',
+                             offered, field=FIELD, label=LABEL)
+        mine, path = f"I am Robin, the owner's delegate: {LABEL}", self.session()
+
+        def answered(label, *options, call):
+            offset = path.stat().st_size
+            question = dict(question=form, header='Decision', multiSelect=False, options=[dict(label=name, description='') for name in options])
+            write(path, [claude_asked(SESSION, self.planning, dict(questions=[question]), call), claude_answer(SESSION, self.planning, form, label, call=call)])
+            return _approval.verify(path, form, offset, field=FIELD, label=LABEL, offered=offered, standing=lambda: events)
+        self.assertEqual(answered(mine, KEEP, LABEL, mine, call='a')['delegate'], dict(name='Robin', delegation=1))
+        self.assertNotIn('delegate', answered(LABEL, KEEP, LABEL, mine, call='b'))
+        for number, (label, options) in enumerate(((LABEL, (KEEP, LABEL)), (mine, (KEEP, mine)), (mine, (KEEP, LABEL, mine, 'Other')))):
+            with self.assertRaises(Failure) as caught:
+                answered(label, *options, call=f'c{number}')
+            self.assertEqual(caught.exception.code, 'reset_held')
 
     def test_owner_must_be_the_launched_session(self):
         other = dict(self.row['process_info']['foreground_processes'][0], argv=['claude', '--session-id', OTHER])

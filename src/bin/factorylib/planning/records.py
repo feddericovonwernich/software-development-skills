@@ -11,7 +11,7 @@ import yaml
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
 from .model import (
-    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_parts, record_body, record_fields,
+    check_confirmation_event, check_delegation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_parts, record_body, record_fields,
     record_view, validate_project,
 )
 
@@ -69,6 +69,20 @@ def parse_permission_event(raw, sequence):
 
 def parse_permission_request(raw):
     """A permission request, whose bytes its key already verified."""
+    return json.loads(raw)
+
+
+def parse_delegation_event(raw, sequence):
+    """One event of a ledger of delegations, refused unless it is complete and in its place."""
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        event = None
+    return check_delegation_event(event, sequence)
+
+
+def parse_delegation_request(raw):
+    """A request to name a delegate, whose bytes its key already verified."""
     return json.loads(raw)
 
 

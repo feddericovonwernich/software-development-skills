@@ -9,6 +9,7 @@ from unittest.mock import patch
 from support.cli import FACTORY
 from support import run_layout
 from support.continuity import agent, bind
+from support.delegation import NAME, Delegating
 from support.handoff import digest, metadata
 from support.permissions import PermissionsFixture
 from support.ticket import refuses
@@ -48,7 +49,7 @@ class BriefIntakeTest(unittest.TestCase):
         self.assertFalse(model.same_planning(older, dict(now, restart='r')))
 
 
-class IntakePinTest(PermissionsFixture):
+class IntakePinTest(Delegating, PermissionsFixture):
     def prepare(self):
         self.prepared_ticket = self.start()
         self.pinned = self.cli(*self.pin)
@@ -104,6 +105,35 @@ class IntakePinTest(PermissionsFixture):
         self.confirm()
         self.pin_intake()
         self.assertEqual(self.brief()['intake'], pin)
+
+    def by_delegate(self):
+        self.name_delegate('intakes')
+        request = self.ask_to_confirm('DEM-R-001')
+        for ask in request['asks']:
+            self.pick(ask['html'])
+        self.confirm_apply(request)
+
+    def names_the_delegate(self):
+        """The brief says that a delegate confirmed the text, what that never allows, and not who it was."""
+        text = (self.delivery / 'ticket-run.md').read_text()
+        self.assertTrue(self.brief()['intake']['delegate'])
+        self.assertIn("which the owner's delegate confirmed. A new account, key or live service", text)
+        self.assertNotIn(NAME, text)
+        self.round()
+
+    def test_a_brief_says_when_a_delegate_confirmed_its_text(self):
+        self.intake.write_text(self.intake.read_text().replace('Local summary', 'Local summary and receipts'))
+        self.by_delegate()
+        self.begin()
+        self.names_the_delegate()
+
+    def test_a_brief_that_waited_says_it_too(self):
+        self.intake.write_text(self.intake.read_text().replace('Local summary', 'Local summary and receipts'))
+        self.begin()
+        self.assertEqual(self.brief()['intake']['state'], 'pending')
+        self.by_delegate()
+        self.pin_intake()
+        self.names_the_delegate()
 
     def test_a_delivery_that_waits_does_no_work_until_the_owner_confirms_the_text(self):
         self.withdraw_intake()

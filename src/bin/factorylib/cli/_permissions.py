@@ -9,10 +9,10 @@ from .. import runtime
 from .._layout import layout
 from ..core import Failure
 from ..planning import (
-    FILE_ISSUES, file_answer, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
-    record_write, start_answer, without_ticket_grant,
+    FILE_ISSUES, file_answer, given_by, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view,
+    pinned_project, record_standing, record_write, start_answer, without_ticket_grant,
 )
-from ..delivery.ticket import filing_where
+from ..delivery.ticket import filing_where, read_brief
 from .project import project_dir
 
 RECORD = 'standing-permissions.md'
@@ -162,7 +162,11 @@ def pinned(opened, action):
     if not opened['factory_run']:
         found = permission_answer(action, permission_state([]), None, None)
         return found if found['answer'] == 'owner' else dict(found, reason=STANDALONE, next='Ask the user of this conversation')
-    return answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'])
+    slug = project_of(opened)
+    found = answer(opened['planning_root'], slug, action, ticket=opened['ticket'], run=opened['run'])
+    if given_by(found.get('approval')):  # A delegate answers for one project: the one that gave this has to be the delivery's.
+        _require_pinned(opened, slug)
+    return found
 
 
 def project_of(opened):
@@ -170,7 +174,22 @@ def project_of(opened):
     planning = planning_requirements(opened)
     if planning is None:
         raise Failure('invalid_ticket', 'The planning checkout has no note for this ticket')
+    return _slug(planning)
+
+
+def _slug(planning):
     return Path(planning['path']).parent.parent.name
+
+
+def _require_pinned(opened, slug):
+    path = Path(opened['ticket_run'])
+    planning = read_brief(path)[0].get('planning') if path.is_file() else None
+    return pinned_project(planning and _slug(planning), slug)
+
+
+def delivery_project(opened):
+    """The project that a delivery was pinned to, refused when its ticket's note is in another one now."""
+    return _require_pinned(opened, project_of(opened))
 
 
 @contextmanager

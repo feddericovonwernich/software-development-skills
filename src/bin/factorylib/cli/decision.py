@@ -67,8 +67,8 @@ def _change(args, change, fence=lambda opened: nullcontext()):
         validate_history(brief)
         owner = _brief_owner(opened, brief)['owner']
         require_no_handoff(*owner_reports(opened, brief), 'decision')
-        with fence(opened):
-            brief['decisions'] = change(opened, brief.get('decisions', []), owner, len(brief['rounds']))
+        with fence(opened) as allowed:
+            brief['decisions'] = change(opened, brief.get('decisions', []), owner, len(brief['rounds']), allowed)
             replace(path, brief, body)
         return dict(decisions=view(opened, brief))
 
@@ -79,8 +79,8 @@ def record(args):
         return _permissions.fence(opened['planning_root'], _permissions.project_of(opened),
                                   lambda: _permissions.pinned(opened, 'decide'))
 
-    def change(opened, decisions, owner, rounds):
-        found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces)
+    def change(opened, decisions, owner, rounds, allowed):
+        found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces, approval=allowed.get('approval'))
         if adr_bytes(opened['worktree'], found[-1]['adr']) is None:
             raise Failure('decision_adr_missing', 'Write the ADR in the ticket checkout first')
         require_complete(opened, found[-1:])
@@ -89,7 +89,7 @@ def record(args):
 
 
 def withdraw(args):
-    return _change(args, lambda opened, decisions, owner, rounds: withdrawn(decisions, args.number, args.reason, owner, rounds))
+    return _change(args, lambda opened, decisions, owner, rounds, _: withdrawn(decisions, args.number, args.reason, owner, rounds))
 
 
 def register(parser):

@@ -8,6 +8,7 @@ import hashlib
 import json
 
 from ....core import Failure
+from ....planning import within
 from ...assignment import owner_decides
 from .leftovers import leftover_marker, owner_answers, public_text, require_publishable, short_title
 
@@ -77,6 +78,14 @@ def _basis(entry, where, changed):
     return None if changed or owner_decides(entry['item']) else 'permission'
 
 
+def _allowed_by(entries, bases):
+    """Who allowed an issue, as the coordinator reads it: 'owner', 'permission', or whom the owner let answer."""
+    if set(bases) != {'owner'}:
+        return 'permission'
+    who = sorted({within(entry['answer'].get('approval')) for entry in entries})
+    return 'owner' if who == ['the owner'] else ' and '.join(who)
+
+
 def plan_filing(look, found, where, merge, roots, home, marker):
     """The issues still to file, as they would be sent, each with who allows it or why it waits. look: the last look that
     counts; found: its leftovers; where: {repository, public}, or None where the texts become Tech Debt tickets;
@@ -101,7 +110,7 @@ def plan_filing(look, found, where, merge, roots, home, marker):
             waits = dict(code=exc.code, items=list(text['sections']), message='The text may hold a private detail, so the owner writes '
                          'the issue and names it in their answer (--goes URL)')
         plan.append(dict(text, items=list(text['sections']), goes={entry['item']['id']: entry['goes'] for entry in left},
-                         issue=issue, basis='owner' if set(bases) == {'owner'} else 'permission',
+                         issue=issue, basis='owner' if set(bases) == {'owner'} else 'permission', allowed_by=_allowed_by(left, bases),
                          waits=waits and dict(waits, answers={
                              name: owner_answers(entries[name]['item'], issue=waits['code'] == 'owner_answer_required',
                                                  repository=where is not None, changed=bool(changed)) for name in waits['items']})))

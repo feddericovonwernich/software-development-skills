@@ -121,7 +121,7 @@ def init(args):
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)
-    from ._intake_pin import named_intake, settled
+    from ._intake_pin import named_intake, pin_words, settled
     with settled(data, planning, named_intake(history[0]['dispatch']) if history else None, assigned=bool(history)) as (intake, confirmation):
         publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                                   'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
@@ -129,7 +129,7 @@ def init(args):
                                                   'planning': planning,
                                                   **({'intake': intake} if intake else {}),
                                                   **({'last_look': new_look_pin(datetime.now(timezone.utc))} if data['factory_run'] else {}),
-                                                  'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
+                                                  'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body + pin_words(intake)))
     return {**opened, **({'intake': {**intake, 'confirmation': confirmation}} if intake else {})}
 
 

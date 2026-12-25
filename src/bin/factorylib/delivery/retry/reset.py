@@ -2,6 +2,7 @@
 import re
 
 from ...core import Failure
+from ...planning import attributed
 from ..assignment import REVIEW_LANES
 from .model import contextual_lane
 
@@ -38,6 +39,7 @@ def check_reset_event(event, request, ledger, delivery_root):
             or any(event.get(k) != v for k, v in reset_binding(request).items())
             or any(event.get(k) != request.get(k) for k in LANE_BINDING)
             or not isinstance(approval, dict) or approval.get('session') != request['session']
+            or not attributed(approval, request)
             or not approval.get('call') or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
         raise Failure('retry_invalid', 'Reset does not match its request and prior ledger')
 

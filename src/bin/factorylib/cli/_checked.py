@@ -12,6 +12,7 @@ from ..delivery.gate import (
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
     to_resolve, unpinned_limit,
 )
+from ..planning import DELEGATE_LIMITS, personal, within
 
 
 def ledger(link, root, fields):
@@ -165,12 +166,24 @@ def reasons_text(outcome, items):
             f'A reason is a claim: check it against the files.\n\n{rows}\n')
 
 
+def answers_title(given):
+    return 'Answers to what the last ruling asked' if not all(personal(item.get('approval')) for item in given) else "The owner's answers"
+
+
+def _source(item):
+    """Who stands behind an answer, where that is not the owner's own."""
+    who, own = within(item.get('approval')), personal(item.get('approval'))
+    if item.get('adr'):
+        return (f"\n\nDecided by the factory, with the permission of {who}: `{item['adr']}`" if not own else
+                f"\n\nDecided by the factory, with the owner's standing permission: `{item['adr']}`")
+    return '' if own else f'\n\nGiven by {who}. {DELEGATE_LIMITS}'
+
+
 def answers_text(given):
-    """The owner's answers to the questions of the last ruling, for its checker."""
-    return "# The owner's answers\n\nJudge the work against each answer and give its item another state.\n\n" + '\n\n'.join(
+    """The answers to the questions of the last ruling, for its checker, each with who gave it."""
+    return f"# {answers_title(given)}\n\nJudge the work against each answer and give its item another state.\n\n" + '\n\n'.join(
         f"## {item['item']} {item['question']['title']}\n\nQuestion: {item['question']['why']}\n\nAnswer: {item['answer']}"
-        + (f"\n\nDecided by the factory, with the owner's standing permission: `{item['adr']}`" if item.get('adr') else '')
-        for item in given) + '\n'
+        + _source(item) for item in given) + '\n'
 
 
 # What may be opened, prepared, launched and accepted.
@@ -284,7 +297,7 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
         raise Failure('ruling_not_due', answer_reason(found))
     if found['answer'] != 'check':
         raise Failure('ruling_not_due', 'A checker rules once both verdicts are accepted, neither is BLOCKED, and the round has '
-                                        'no ruling, or the owner has answered every question of its last one')
+                                        'no ruling, or every question of its last one has an answer')
 
 
 def require_latest(brief, link, fields, root):

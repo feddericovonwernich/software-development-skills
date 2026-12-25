@@ -178,8 +178,8 @@ def _check_coverage(found, owes):
                                      f"of the earlier review only in the from of a {' or '.join(takes)} item")
     for identity in owes.get('answered', ()):
         if found[identity]['state'] == 'OWNER':
-            _refuse('ruling_incomplete', f'The owner answered {identity}: judge the work against the answer and give '
-                                         'it another state')
+            _refuse('ruling_incomplete', f'There is an answer to {identity}: judge the work against it and give the '
+                                         'item another state')
 
 
 def check_ruling(owes, items):

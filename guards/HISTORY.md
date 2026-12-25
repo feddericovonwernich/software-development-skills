@@ -305,6 +305,13 @@ Each entry gives:
 - **Incident:** `start-software-factory` sourced `telemetry.env` in the open. With a stray parenthesis Bash printed the line with the Langfuse keys; hiding only its errors left a line cut after `export`, which prints every exported variable. Both lane launchers already hid both.
 - **Comply:** `source "$file" >/dev/null 2>&1 || fail '...'`, with a message that says what to do.
 
+### one-door-for-answers
+- **Scope:** code
+- **Added:** #212, 2026-12-25
+- **Prevents:** a module of `src/bin/factorylib/cli/` other than `_approval.py` that names `owner_approval` or `answered_by`: a command that decides itself whether a native answer counts for the project's owner ([ADR-053](../decisions/ADR-053-the-owner-can-name-a-delegate-who-answers-for-them.md)).
+- **Incident:** the design of the owner's delegate put the new check into `_approval.verify` alone. Intakes ask through `verify_asks`, so a delegate could have confirmed an intake after the owner took the delegation back. Two reviewers found it before it was built; no test of the first door would have.
+- **Comply:** call `_approval.verify` for one form or `_approval.verify_asks` for pages, and give them what the request keeps for the delegate. A new way to ask gets a function there, over the same `_counted`.
+
 ## Retired
 
 None yet.

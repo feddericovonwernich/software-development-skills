@@ -67,6 +67,14 @@ def planning_holds(planning, brief, *, waiting=False):
     return planning == pinned
 
 
+def pinned_project(pinned, now):
+    """The project whose owner answers for a delivery: the one its brief pinned (None before there is a brief). now: the project in
+    which its ticket's note is. Refused when that is another, since nobody was asked there about this delivery."""
+    if pinned and pinned != now:
+        raise Failure('project_changed', f'The ticket was started in the project {pinned}, and its note is in {now} now: put it back')
+    return now
+
+
 def admit_planning(planning, brief, ticket_path=None, *, waiting=False):
     """Whether a delivery's planning ticket and route still match its pin; Failure('invalid_route') otherwise."""
     if not planning_holds(planning, brief, waiting=waiting) or (ticket_path and (not planning or planning['path'] != str(ticket_path))):

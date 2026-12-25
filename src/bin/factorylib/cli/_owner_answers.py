@@ -4,15 +4,16 @@ from html import escape
 from pathlib import Path
 import secrets
 
-from . import _approval, _checked, _durable, _ledger, _runtime
+from . import _approval, _checked, _delegations, _durable, _ledger, _permissions, _runtime
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import LAST_LOOK
 from ..delivery.gate import (
     ANSWER_FIELD, APPROVE_ANSWER, check_answer_fresh, check_answer_request, check_decided_answer, check_owner_answer,
-    decided_item, item_subject, look_waiver, owner_answer, parse_answer_request, parse_owner_answer, rounds_subject,
+    decided_item, delegable_answer, item_subject, look_waiver, owner_answer, parse_answer_request, parse_owner_answer, require_not_the_owners, rounds_subject,
 )
-from ..delivery.ticket import in_force, read_brief
+from ..delivery.ticket import find_leftover, in_force, read_brief
+from ..planning import with_delegate
 from .artifact import _read_body
 from .round import locked, validate_history
 from .schedule import _ownership
@@ -65,11 +66,13 @@ def _form(data, key):
         'look': lambda: row('The checker of the last look has no attempt left', 'you can renew it instead')
         + row('Your answer', 'close this ticket without it, and give each open item its end one by one'),
     }[data['kind']]()
-    return (f"<form><p>Review request {key}</p><p>{data['ticket']} / {data['gate']}/{data['scope']}, run {data['run']}</p>{about}"
+    offered = data.get('delegate')
+    form = (f"<form><p>Review request {key}</p><p>{data['ticket']} / {data['gate']}/{data['scope']}, run {data['run']}</p>{about}"
             '<p>This approves no review: the next ruling judges the work against it.</p>'
             '<fieldset><legend>Is this your answer?</legend>'
             f'<label><input type="radio" name="{ANSWER_FIELD}" value="deny" checked>No, not this</label>'
             f'<label><input type="radio" name="{ANSWER_FIELD}" value="approve">{APPROVE_ANSWER}</label></fieldset></form>')
+    return with_delegate(form, offered, field=ANSWER_FIELD, label=APPROVE_ANSWER, limits=data['kind'] in ('item', 'leftover'))
 
 
 def _state(opened, brief, owner, subject, decision):
@@ -103,6 +106,17 @@ def _rounds(opened, brief, decision, link, rounds):
     rows = _checked.history(opened, brief, decision=decision)[0]
     return rounds_subject(_checked.latest_answer(opened, brief, *decision), _checked.before(opened, brief, *decision),
                           rows[-1]['round'] if rows else None, link, rounds)
+
+
+def _data_risk(opened, brief, data):
+    """Whether private data, security or lost data is at stake in what is asked."""
+    if data['kind'] == 'leftover':
+        from .leftover import found_now
+        return find_leftover(found_now(opened, brief, asking=data['item']), data['item'])['item']['data_risk']
+    if data['kind'] != 'item':
+        return False
+    ruling = _checked.latest_answer(opened, brief, data['gate'], data['scope'])['row']['rulings'][-1]
+    return next(item['data_risk'] for item in ruling['items'] if item['id'] == data['item'])
 
 
 def _without_look(opened, brief):
@@ -148,10 +162,13 @@ def request(args):
             brief = _brief(opened)
             state = _state(opened, brief, owner, *_subject(opened, brief, args))
             state.update(nonce=secrets.token_hex(16), offset=Path(state['session']).stat().st_size)
+            offered, alone = _delegations.offering(opened['planning_root'], lambda: _permissions.delivery_project(opened),
+                                                   lambda: delegable_answer(state, _data_risk(opened, brief, state), recorded(opened)))
+            state.update(offered)
             raw = _ledger.encode(state)
             key = hashlib.sha256(raw).hexdigest()
             _durable._publish(_durable._private(folder(root, create=True) / 'requests', True) / f'{key}.json', raw)
-            return dict(request=key, form=_form(state, key))
+            return dict(request=key, form=_form(state, key), **alone)
 
 
 def apply(args):
@@ -167,10 +184,12 @@ def apply(args):
             data = _request(path, args.request)
             brief = _brief(opened)
             check_answer_fresh(data, _state(opened, brief, owner, *_again(opened, brief, data)))
-            approval = _approval.verify(Path(data['session']), _form(data, args.request), data['offset'],
-                                        field=ANSWER_FIELD, label=APPROVE_ANSWER)
-            event = owner_answer(data, len(events) + 1, args.request, approval)
-            _ledger.append(path, event)
+            offered = data.get('delegate')
+            with _delegations.fenced(opened['planning_root'], lambda: _permissions.delivery_project(opened), offered) as standing:
+                approval = _approval.verify(Path(data['session']), _form(data, args.request), data['offset'],
+                                            field=ANSWER_FIELD, label=APPROVE_ANSWER, offered=offered, standing=standing)
+                event = owner_answer(data, len(events) + 1, args.request, approval)
+                _ledger.append(path, event)
             return event
 
 
@@ -204,7 +223,9 @@ def decide(args):
         text = (adr_bytes(opened['worktree'], entry['adr']) or b'').decode('utf-8', 'replace') if entry else ''
         found = decided_item(_checked.latest_answer(opened, brief, fields['gate'], fields['scope']), link, args.item, entry,
                              text)
-        event = dict(found, gate=fields['gate'], scope=fields['scope'], round=link, schema=1, sequence=len(recorded(opened)) + 1)
+        answers = recorded(opened)
+        event = dict(found, gate=fields['gate'], scope=fields['scope'], round=link, schema=1, sequence=len(answers) + 1)
+        require_not_the_owners(event, entry, answers)
         _ledger.append(folder(root, create=True), event)
         return result(event, judgment_required=(
             'Only an implementation decision is answered this way, never what the owner wants built.',))

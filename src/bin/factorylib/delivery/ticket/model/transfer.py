@@ -127,7 +127,20 @@ def require_returned_asks(entries, key, returned):
         raise Failure('reset_held', 'What the owner was asked is not what the factory returned, each page once and in order; make a new request')
 
 
-def owner_approval(entries, form, *, field, label, session):
+def _labels(ask):
+    options = ask.get('options')
+    return [option.get('label') if isinstance(option, dict) else None for option in options] if isinstance(options, list) else None
+
+
+def require_one_answerer(approvals):
+    """Whether the delegate answered every page of a request; refused when the owner answered some and the delegate others."""
+    found = {bool(approval.get('delegate')) for approval in approvals}
+    if len(found) != 1:
+        raise Failure('reset_held', 'The owner and the delegate each answered some of the pages; make a new request for one of them')
+    return found.pop()
+
+
+def owner_approval(entries, form, *, field, label, session, delegate=None, choices=None):
     """The owner's affirmative answer to this exact native ask form, or why there is none.
 
     Trusts only the native ask call and its matching result in the owner session: a tool argument,
@@ -136,16 +149,20 @@ def owner_approval(entries, form, *, field, label, session):
     (runtime.approval_entries): None for a line that is not an entry, otherwise its native asks
     `(call, form)` and results `{call, ok, answers: [(question, label)], confirmed: {question}}`.
     The one answer must be to the form's question, which a harness names by the form's field or by
-    the form itself, and confirmed as approving.
+    the form itself, and confirmed as approving. delegate: the label of the delegate's own choice, where the form has one; the
+    approval then says `delegate`. Whether that counts is Delegation's to say. choices: the labels of the form, which a harness that
+    shows them apart from it must have shown, so that nobody is left without their own.
     """
     call = approval = None
     for raw, entry in entries:
         if entry is None:
             raise Failure('reset_held', 'Reconcile incomplete coordinator session')
-        for ask, asked in entry['asks']:
+        for index, (ask, asked) in enumerate(entry['asks']):
             if asked == form:
                 if call:
                     raise Failure('reset_held', 'Multiple approval submissions; request a fresh decision')
+                if choices and 'asked' in entry and _labels(entry['asked'][index]) != choices:
+                    raise Failure('reset_held', 'The choices that were shown are not those of the form; make a new request')
                 call = ask
         for result in entry['results']:
             if not call or result['call'] != call:
@@ -153,10 +170,12 @@ def owner_approval(entries, form, *, field, label, session):
             if approval:
                 raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
             answers = result['answers']
-            if not (result['ok'] and len(answers) == 1 and answers[0][0] in (field, form)
-                    and answers[0][1] == label and answers[0][0] in result['confirmed']):
+            one = result['ok'] and len(answers) == 1 and answers[0][0] in (field, form)
+            by_delegate = bool(one and delegate and answers[0][1] == delegate and answers[0][0] in result.get('delegated', ()))
+            if not by_delegate and not (one and answers[0][1] == label and answers[0][0] in result['confirmed']):
                 raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
-            approval = dict(session=session, call=call, result=hashlib.sha256(raw.rstrip(b'\n')).hexdigest())
+            approval = dict(session=session, call=call, result=hashlib.sha256(raw.rstrip(b'\n')).hexdigest(),
+                            **(dict(delegate=True) if by_delegate else {}))
     if approval is None:
         raise Failure('approval_required', 'Use the exact returned form in the scheduling owner’s native ask tool')
     return approval

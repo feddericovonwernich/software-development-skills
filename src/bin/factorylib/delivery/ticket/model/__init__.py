@@ -54,7 +54,7 @@ from .run import (
     require_resumable_brief, require_successor_pin, retry_findings,
 )
 from .transfer import (
-    check_session_header, classify_writer, handoff_entry, legacy_writers, obstructed, owner_approval, owner_entry, require_returned_asks,
+    check_session_header, classify_writer, handoff_entry, legacy_writers, obstructed, owner_approval, owner_entry, require_one_answerer, require_returned_asks,
     require_blocked_handoff, require_historical_closure, require_scheduled_delivery, require_transferable_delivery,
     require_unchanged_request, transfer_action, writers_closed,
 )

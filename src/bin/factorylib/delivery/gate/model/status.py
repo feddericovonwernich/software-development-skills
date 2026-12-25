@@ -263,7 +263,7 @@ def look_status(facts):
     elif step is None and state != 'accepted':
         step = _pending(CHECKER, facts['seats'][CHECKER], link)
     elif step is None and facts['fix']:
-        step, ruled = _next('correct', 'coordinator', f"The owner wants {', '.join(facts['fix'])} fixed now: open a round on the "
+        step, ruled = _next('correct', 'coordinator', f"{', '.join(facts['fix'])} is to be fixed now, as answered: open a round on the "
                             'decision that owns the work, and renew its gates. A new last look follows.'), True
     elif step is None and facts['asked']:
         step, ruled = _next('ask', 'owner', f"{', '.join(facts['asked'])} is serious on the finished product: the owner says whether it is "
