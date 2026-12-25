@@ -1,0 +1,219 @@
+{
+ "answers about an intake": [
+  {
+   "answer": "confirmed",
+   "id": "DEM-R-001",
+   "next": "",
+   "reason": "The owner confirmed this text of the intake DEM-R-001",
+   "sha256": "d55557b1a566e5bd6d19c39c729716d65af81795123a6a5d73cf416ee0b8dac0"
+  },
+  {
+   "answer": "changed",
+   "id": "DEM-R-001",
+   "next": "The coordinator asks the owner with `factory intake confirm-request demo DEM-R-001`, which shows the text in the planning checkout; a ticket owner asks the coordinator with `question create`",
+   "reason": "The intake DEM-R-001 is not the text that the owner confirmed",
+   "sha256": "8d002cd09a3fedcc88d1262cfefb776ffbf4a6e3f96c4ff4f3acfa0ebf125a93"
+  }
+ ],
+ "answers about permissions": [
+  {
+   "action": "commit",
+   "answer": "allowed",
+   "next": "",
+   "reason": "The owner allowed it for DEM-T-001 in this factory run",
+   "scope": "ticket"
+  },
+  {
+   "action": "commit",
+   "answer": "ask",
+   "next": "The coordinator asks the owner with `factory permission request` for this ticket; a ticket owner asks the coordinator with `question create`",
+   "reason": "The owner allowed it for DEM-T-001 in another factory run",
+   "scope": null
+  },
+  {
+   "action": "merge",
+   "answer": "allowed",
+   "checks": [
+    "CI/test"
+   ],
+   "next": "",
+   "reason": "The owner allowed it for the project",
+   "scope": "project"
+  },
+  {
+   "action": "push",
+   "answer": "ask",
+   "next": "The coordinator asks the owner with `factory permission request` for this ticket; a ticket owner asks the coordinator with `question create`",
+   "reason": "The owner has not allowed it, or took it back",
+   "scope": null
+  }
+ ],
+ "answers for the checker": "# The owner's answers\n\nJudge the work against each answer and give its item another state.\n\n## T1 Zero\n\nQuestion: Is zero shown?\n\nAnswer: Yes, as 0.\n\n## T3 One\n\nQuestion: And one?\n\nAnswer: Yes\n\nDecided by the factory, with the owner's standing permission: `docs/adr.md`\n",
+ "decisions of the factory": "## Decisions the factory took\n\nThe owner allows the factory to decide these itself. Judge each one.\n\n- Show zero? See `docs/adr.md`.\n",
+ "event of a grant": {
+  "approval": {
+   "call": "call-1",
+   "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "session": "/s.jsonl"
+  },
+  "before": null,
+  "checks": [],
+  "intakes": {
+   "DEM-T-001": {
+    "id": "DEM-R-001",
+    "title": "Run summary"
+   }
+  },
+  "kind": "grant",
+  "permissions": [
+   "commit",
+   "next-ticket"
+  ],
+  "record": null,
+  "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run": "run-1",
+  "schema": 1,
+  "sequence": 1,
+  "tickets": [
+   "DEM-T-001"
+  ]
+ },
+ "event of a reset": {
+  "approval": {
+   "call": "call-1",
+   "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "session": "/s.jsonl"
+  },
+  "assignment": "fixer",
+  "attempt": 4,
+  "blocked_outcome_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "disposition": "reset",
+  "objective_history": true,
+  "prerequisite": "counts",
+  "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "round": 2,
+  "sequence": 5
+ },
+ "event of an intake": {
+  "approvals": [
+   {
+    "call": "call-1",
+    "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "/s.jsonl"
+   }
+  ],
+  "intakes": [
+   {
+    "id": "DEM-R-001",
+    "text": "## Scope\n- Local summary",
+    "title": "Run summary"
+   }
+  ],
+  "kind": "confirmation",
+  "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run": "run-1",
+  "schema": 1,
+  "sequence": 1
+ },
+ "events of answers": {
+  "item": {
+   "answer": "Yes, as 0.",
+   "approval": {
+    "call": "call-1",
+    "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "/s.jsonl"
+   },
+   "gate": "tests",
+   "item": "T1",
+   "kind": "item",
+   "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "round": "/r.md",
+   "ruling": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "schema": 1,
+   "scope": "ticket",
+   "sequence": 1
+  },
+  "leftover": {
+   "approval": {
+    "call": "call-1",
+    "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "/s.jsonl"
+   },
+   "goes": "issue",
+   "item": "T2",
+   "kind": "leftover",
+   "merged": "dddddddddddddddddddddddddddddddddddddddd",
+   "public": true,
+   "repository": "github.com/a/b",
+   "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ruling": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "schema": 1,
+   "sequence": 1
+  },
+  "look": {
+   "approval": {
+    "call": "call-1",
+    "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "/s.jsonl"
+   },
+   "kind": "look",
+   "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "round": "/r.md",
+   "schema": 1,
+   "sequence": 1
+  },
+  "rounds": {
+   "approval": {
+    "call": "call-1",
+    "result": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "session": "/s.jsonl"
+   },
+   "gate": "tests",
+   "kind": "rounds",
+   "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "round": "/r.md",
+   "rounds": 2,
+   "schema": 1,
+   "scope": "ticket",
+   "sequence": 1
+  }
+ },
+ "form of a project": "<form><p>Permission request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>demo / what this factory may do without asking you</p><p>The whole project:</p><ul><li>Without asking: commit (commit reviewed work on its own branches)</li><li>Without asking: merge (merge the pull request of a ticket whose reviews are approved, and one with only planning content, which nobody else reviews, once the checks below are green)</li><li>It keeps asking you for: decide, model-logins, push, pull-request, next-ticket, file-issues</li><li>A merge needs these checks green: CI/test</li><li>Any other check must be green too, or skipped by its own workflow. A check that is only a commit status can be set by any login that writes to the repository, this factory&#x27;s included</li></ul><p>The factory writes this in standing-permissions.md of the project and commits that file on the branch planning.</p><p>Always yours: new accounts, keys or tokens; live or external services not approved yet; deleting what cannot be recovered; weakening a guard, a review or a gate; an administrator bypass or a change to branch protection. You can withdraw any of this at any time.</p><fieldset><legend>Allow this?</legend><label><input type=\"radio\" name=\"standing_permissions\" value=\"deny\" checked>Keep asking me</label><label><input type=\"radio\" name=\"standing_permissions\" value=\"approve\">Approve these permissions</label></fieldset></form>",
+ "form of a reset": "<form><p>Retry request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>DEM-T-001 / counts / code \u2014 run run-1, attempt 1. Historical stalls: 3.</p><p>Reason: It &lt; stalled</p><p>Recovery plan: Stream it</p><p>Renew ordinary attempts, one strategy and one model escalation within policy. Keep history, completed work and all existing restrictions. No publication or external authority.</p><fieldset><legend>Start retry round 2?</legend><label><input type=\"radio\" name=\"retry_reset\" value=\"deny\" checked>Keep blocked</label><label><input type=\"radio\" name=\"retry_reset\" value=\"approve\">Approve one round with the same scope and gates</label></fieldset></form>",
+ "form of a ticket": "<form><p>Permission request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>demo / what this factory may do without asking you</p><p>Ticket DEM-T-001, in this factory run:</p><ul><li>Without asking: commit (commit reviewed work on its own branches)</li><li>Without asking: merge (merge the pull request of a ticket whose reviews are approved, and one with only planning content, which nobody else reviews, once the checks below are green)</li><li>Without asking: next-ticket (start the next eligible ticket)</li><li>It keeps asking you for: decide, model-logins, push, pull-request, file-issues</li><li>A merge needs these checks green: CI/test</li><li>Any other check must be green too, or skipped by its own workflow. A check that is only a commit status can be set by any login that writes to the repository, this factory&#x27;s included</li><li>It starts from the intake DEM-R-001 (Run summary), once you have confirmed its text</li></ul><p>Always yours: new accounts, keys or tokens; live or external services not approved yet; deleting what cannot be recovered; weakening a guard, a review or a gate; an administrator bypass or a change to branch protection. You can withdraw any of this at any time.</p><fieldset><legend>Allow this?</legend><label><input type=\"radio\" name=\"standing_permissions\" value=\"deny\" checked>Keep asking me</label><label><input type=\"radio\" name=\"standing_permissions\" value=\"approve\">Approve these permissions</label></fieldset></form>",
+ "form of item": "<form><p>Review request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>DEM-T-001 / tests/ticket, run run-1</p><p>Item: T1, Zero</p><p>Question: Is zero shown?</p><p>Your answer: Yes, as 0.</p><p>This approves no review: the next ruling judges the work against it.</p><fieldset><legend>Is this your answer?</legend><label><input type=\"radio\" name=\"review_answer\" value=\"deny\" checked>No, not this</label><label><input type=\"radio\" name=\"review_answer\" value=\"approve\">Record this as my answer</label></fieldset></form>",
+ "form of leftover": "<form><p>Review request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>DEM-T-001 / tests/ticket, run run-1</p><p>Item: T2 [UNPROVEN], Slow</p><p>What was found: It may be slow.</p><p>Where it goes: issue</p><p>What was merged differs from what was closed: x.py</p><p>The issue, in github.com/a/b, which is public: It is slow</p><p>Steps</p><p>One</p><p>This approves no review: the next ruling judges the work against it.</p><fieldset><legend>Is this your answer?</legend><label><input type=\"radio\" name=\"review_answer\" value=\"deny\" checked>No, not this</label><label><input type=\"radio\" name=\"review_answer\" value=\"approve\">Record this as my answer</label></fieldset></form>",
+ "form of look": "<form><p>Review request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>DEM-T-001 / tests/ticket, run run-1</p><p>The checker of the last look has no attempt left: you can renew it instead</p><p>Your answer: close this ticket without it, and give each open item its end one by one</p><p>This approves no review: the next ruling judges the work against it.</p><fieldset><legend>Is this your answer?</legend><label><input type=\"radio\" name=\"review_answer\" value=\"deny\" checked>No, not this</label><label><input type=\"radio\" name=\"review_answer\" value=\"approve\">Record this as my answer</label></fieldset></form>",
+ "form of rounds": "<form><p>Review request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>DEM-T-001 / tests/ticket, run run-1</p><p>Review rounds that ended without approval: 5 of 5</p><p>Your answer: 2 more review round(s) for this decision</p><p>This approves no review: the next ruling judges the work against it.</p><fieldset><legend>Is this your answer?</legend><label><input type=\"radio\" name=\"review_answer\" value=\"deny\" checked>No, not this</label><label><input type=\"radio\" name=\"review_answer\" value=\"approve\">Record this as my answer</label></fieldset></form>",
+ "pages of an intake, changed": [
+  {
+   "html": "<form><p>Intake request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>demo / the scope you confirm, page 1 of 1</p><pre>DEM-R-001: Run summary\n\nChanged since the text you confirmed before:\nAdded: - Receipts\n\nThe whole text now:\n\n## Scope\n- Local summary\n- Receipts\n\nNot part of what you confirm, because the factory keeps it: status, IDs and links, where the request came from, how it was confirmed, the ticket that replays the demo and the breakdown into tickets.</pre><pre>DEM-R-001 changed since you confirmed it, under Scope:\nAdded: - Receipts</pre><fieldset><legend>Is this what you want built?</legend><label><input type=\"radio\" name=\"intake_confirmation\" value=\"deny\" checked>Not yet</label><label><input type=\"radio\" name=\"intake_confirmation\" value=\"approve\">Confirm this scope</label></fieldset></form>"
+  }
+ ],
+ "pages of an intake, changed, plain": [
+  {
+   "questions": [
+    {
+     "header": "Intake",
+     "multiSelect": false,
+     "options": [
+      {
+       "description": "Nothing is confirmed",
+       "label": "Not yet"
+      },
+      {
+       "description": "The factory builds this text, once every page is confirmed",
+       "label": "Confirm this scope"
+      }
+     ],
+     "question": "Intake request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ndemo / the scope you confirm, page 1 of 1\n\nDEM-R-001: Run summary\n\nChanged since the text you confirmed before:\nAdded: - Receipts\n\nThe whole text now:\n\n## Scope\n- Local summary\n- Receipts\n\nNot part of what you confirm, because the factory keeps it: status, IDs and links, where the request came from, how it was confirmed, the ticket that replays the demo and the breakdown into tickets.\n\nIs this what you want built?"
+    }
+   ]
+  }
+ ],
+ "pages of an intake, new": [
+  {
+   "html": "<form><p>Intake request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p><p>demo / the scope you confirm, page 1 of 1</p><pre>DEM-R-001: Run summary\n\n## Scope\n- Local summary\n- Receipts\n\nNot part of what you confirm, because the factory keeps it: status, IDs and links, where the request came from, how it was confirmed, the ticket that replays the demo and the breakdown into tickets.</pre><fieldset><legend>Is this what you want built?</legend><label><input type=\"radio\" name=\"intake_confirmation\" value=\"deny\" checked>Not yet</label><label><input type=\"radio\" name=\"intake_confirmation\" value=\"approve\">Confirm this scope</label></fieldset></form>"
+  }
+ ]
+}
