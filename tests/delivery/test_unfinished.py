@@ -132,6 +132,65 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         f.save(f.inspection, *f.inspect)
         f.cli(*f.accept)
 
+    def upgraded(self, build, pane, prompt=True):
+        """The ticket session restarted on this build in this pane and prompted: (its launch, its environment)."""
+        f, workspace = self.f, pane.split(':')[0]
+        os.environ['SOFTWARE_FACTORY_BUILD'] = build
+        shell = dict(self.shell, pane_id=pane, workspace_id=workspace, process_info=dict(self.shell['process_info'], pane_id=pane))
+        self.observe(self.owner, extra_panes=[shell])
+        launch = f.cli(*self.resume[:-1], pane)
+        actor = dict(self.actor, HERDR_PANE_ID=pane, HERDR_WORKSPACE_ID=workspace,
+                     SOFTWARE_FACTORY_UPGRADE=launch['upgrade_sha256'], SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4()),
+                     SOFTWARE_FACTORY_BUILD=build)  # A host keeps the build it started with.
+        self.observe(self.owner, agent(pane, self.session, f.orchestrator, 'idle', f.worktree))
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, actor):
+            f.cli('upgrade', 'attach', self.dispatch, '--id', self.session, '--path', self.transcript)
+        if prompt:
+            f.cli(*self.prompt)
+        return launch, actor
+
+    def test_a_session_an_earlier_upgrade_restarted_is_restarted_by_the_next(self):
+        """Its prompt counted as uncertain for good, so no command could restart it: the ticket was stranded."""
+        f, builds = self.f, ['sha256:' + letter * 64 for letter in 'bcd']
+        first, before = self.upgraded(builds[0], 'w3:p1')
+        host = agent('w3:p1', self.session, f.orchestrator, 'idle', f.worktree)
+        self.observe(self.owner, host)
+        self.assertEqual(f.cli(*self.inspect)['action'], 'reconcile_prompt')
+        os.environ['SOFTWARE_FACTORY_BUILD'] = builds[1]
+        for status, action in (('working', 'wait'), ('idle', 'stop_required')):
+            self.observe(self.owner, dict(host, agent_status=status), extra_panes=[dict(self.shell, pane_id='w3:p2')])
+            self.assertEqual(f.cli(*self.inspect)['action'], action)
+            f.cli(*self.resume[:-1], 'w3:p2', status=1, violation='upgrade_held')
+            f.cli(*self.prompt, status=1, violation='upgrade_held')
+        # Until its session is stopped it is the only host, as the original was. Its pane must be gone before the next one.
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, before):
+            f.cli(*self.guard)
+        self.observe(self.owner, extra_panes=[self.shell, dict(self.shell, pane_id='w3:p2')])
+        f.cli(*self.resume[:-1], 'w3:p2', status=1, violation='upgrade_held')
+        second, after = self.upgraded(builds[1], 'w3:p2')
+        self.assertNotEqual(first['upgrade_sha256'], second['upgrade_sha256'])
+        self.assertEqual((second['session'], second['attempt']), (first['session'], 1))
+        self.assertEqual(f.cli(*self.inspect)['action'], 'reconcile_prompt')
+        f.cli(*self.prompt, status=1, violation='upgrade_held')
+        self.observe(self.owner, agent('w3:p2', self.session, f.orchestrator, 'working', f.worktree))
+        with patch.object(f, 'root', f.worktree):
+            with patch.dict(os.environ, before):
+                f.cli(*self.guard, status=1, violation='execution_stale')
+                f.cli('execution', 'release', self.dispatch, status=1, violation='execution_stale')
+            with patch.dict(os.environ, after):
+                self.assertEqual(f.cli(*self.guard)['execution_id'], self.launch['execution_id'])
+                self.assertEqual(f.cli('run', 'resume-check', self.record), self.before)
+        # An update that comes before the prompt stops the acknowledged session too, and every earlier original stays as it was.
+        self.assertEqual(self.upgraded(builds[2], 'w3:p3', prompt=False)[0]['session'], first['session'])
+        self.assertEqual(f.cli(*self.inspect)['action'], 'prompt')
+        os.environ['SOFTWARE_FACTORY_BUILD'] = builds[0]
+        self.assertEqual(f.cli(*self.inspect)['action'], 'stop_required')
+        f.cli(*self.prompt, status=1, violation='upgrade_held')
+        self.assertEqual(self.upgraded(builds[0], 'w3:p4')[0]['session'], first['session'])
+        self.assertEqual(digest(Path(self.dispatch + '.upgrade.json')), first['upgrade_sha256'])
+        self.assertEqual(digest(Path(self.dispatch + '.upgrade.2.json')), second['upgrade_sha256'])
+        self.assertEqual({p: (p.stat().st_ino, digest(p)) for p in self.originals}, self.originals)
+
     def test_missing_brief_never_recommends_stopping_the_only_host(self):
         f = self.f
         self.observe(self.owner, extra_panes=[self.shell])

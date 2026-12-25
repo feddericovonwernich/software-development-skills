@@ -4,7 +4,7 @@ For a fresh scheduling owner resuming work that an earlier factory build started
 
 ## Resume an unfinished ticket after an upgrade
 
-When a ticket execution has no published outcome, preserve the journal dispatch, worktree, retry ledger and all accepted work. A fresh scheduling owner uses `factory --root PLANNING_ROOT upgrade inspect DISPATCH`. For `stop_required`, have the operator confirm the exact idle original and stop only that session. Never close a workspace or assume a missing pane proves exit. Recheck after the update. On `resume` or `prompt` use `factory_resume_ticket` with just `dispatch`. On `reconcile_prompt` or a native `submitted` result observe the original operation; do not replay it. For `wait` or `hold` follow the reported reason. This is not permission to take over a live writer, alter history or start another implementation round.
+When a ticket execution has no published outcome, preserve the journal dispatch, worktree, retry ledger and all accepted work. A fresh scheduling owner uses `factory --root PLANNING_ROOT upgrade inspect DISPATCH`. For `stop_required`, have the operator confirm the exact idle original and stop only that session. Never close a workspace or assume a missing pane proves exit. Recheck after the update. On `resume` or `prompt` use `factory_resume_ticket` with just `dispatch`. On `reconcile_prompt` or a native `submitted` result observe the original operation; do not replay it. After another update the same steps apply again to the session the last one restarted. For `wait` or `hold` follow the reported reason. This is not permission to take over a live writer, alter history or start another implementation round.
 
 ## Reconcile a BLOCKED handoff left In Progress
 
