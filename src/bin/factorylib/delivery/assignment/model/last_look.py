@@ -8,6 +8,7 @@ from .rulings import check_shape, list_entries, flag_of, text_of
 
 STAYS = ('GAP', 'LATER', 'UNPROVEN')
 _STATES = (*STAYS, 'CLOSED', 'WRONG')
+# Only a tests round asks whether a test could show a gap. A checker that says so here is not refused, and it means nothing.
 _ITEM = {'id', 'state', 'title', 'why', 'places', 'fix', 'from', 'data_risk', 'untestable', 'serious'}
 _NEEDED = ('title', 'what', 'impact', 'done_when')
 _PROOF = ('steps', 'expected', 'actual')
@@ -37,7 +38,7 @@ def _items(owed, items):
                     why=text_of(entry, 'why', where, _CODE, required=True), places=text_of(entry, 'places', where, _CODE),
                     fix=text_of(entry, 'fix', where, _CODE), **{'from': list(old['from'])},
                     data_risk=flag_of(entry, 'data_risk', where, _CODE) or old['data_risk'],  # No later text takes the mark off.
-                    untestable=flag_of(entry, 'untestable', where, _CODE), serious=flag_of(entry, 'serious', where, _CODE))
+                    serious=flag_of(entry, 'serious', where, _CODE))
         check_shape(item, where)
         if item['state'] == 'GAP' and old['state'] != 'GAP':
             _refuse(f"{where} was {old['state']}, a problem of the product: it is no GAP, which is a missing test")

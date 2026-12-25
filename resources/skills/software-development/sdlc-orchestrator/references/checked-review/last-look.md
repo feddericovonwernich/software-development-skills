@@ -18,4 +18,5 @@ The reader knows the repository, but not this ticket, its reviews or its files. 
 - "what" says what goes wrong and where in the code. For a GAP it says which test is missing, not that the product is wrong. For UNPROVEN it says what was claimed and that nobody has shown it.
 - "steps", "expected" and "actual" let somebody see the problem. Make up the inputs.
 - "impact" says who notices, and how bad it is. "done_when" says what must be true at the end.
+- The issue also prints title, why, places and fix of each of its items. Write them for the same reader.
 - Never copy the output of a real run, a real person's data, a path of a machine, an address or a credential.

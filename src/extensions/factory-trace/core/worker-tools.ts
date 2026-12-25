@@ -40,7 +40,8 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
     data_risk: z.boolean() }).strict()).optional()
     .describe('Every problem you found, once, with your own ids (F1, F2). Only in a round whose dispatch asks for findings.');
   const items = z.array(z.object({ id: text, state: z.enum(rulingStates), title: text, why: text, places: z.string(), fix: z.string(),
-    from: z.array(text), data_risk: z.boolean(), untestable: z.boolean(), rule: z.string().optional(), steps: z.string().optional(),
+    from: z.array(text), data_risk: z.boolean(),
+    untestable: z.boolean().optional().describe('Only for a gap that no test can show'), rule: z.string().optional(), steps: z.string().optional(),
     expected: z.string().optional(), actual: z.string().optional(), impact: z.string().optional(),
     serious: z.boolean().optional().describe('Only when your assignment asks for issues') }).strict());
   const issues = z.array(z.object({ title: text, items: z.array(text).min(1), what: text, steps: z.string().optional(),

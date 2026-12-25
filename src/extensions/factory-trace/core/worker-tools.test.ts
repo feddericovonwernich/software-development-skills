@@ -280,6 +280,9 @@ test('a checker has only its context, its sources and its ruling', async () => {
   const issue = { title: 'Count is wrong', items: ['T1'], what: 'It counts one.', impact: 'Every reader.', done_when: 'It counts zero.' };
   expect(await call('submit_ruling', { body, items: [{ ...item, state: 'LATER', serious: true }], issues: [issue] })).toEqual(
     ['artifact', 'ruling', pin, '--items', expect.any(String), '--issues', expect.any(String)]);
+  // It says nothing about whether a test could show a gap, and need not.
+  const { untestable, ...looked } = item;
+  await call('submit_ruling', { body, items: [{ ...looked, state: 'UNPROVEN', serious: false }], issues: [issue] });
   await expect(call('submit_ruling', { body, items: [item], issues: [{ ...issue, items: [] }] })).rejects.toThrow();
   await expect(call('submit_ruling', { body, items: [item], issues: [{ ...issue, labels: ['bug'] }] })).rejects.toThrow();
   await expect(call('submit_ruling', { body, items: [{ ...item, state: 'APPROVED' }] })).rejects.toThrow();

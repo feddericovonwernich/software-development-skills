@@ -60,7 +60,7 @@ _SUBMIT_LOOK = f'''## Submit your ruling
 
 {CLAIMS} lists the items. Then call factory_submit_ruling once, with body (a short summary), items and issues.
 
-Each item of the list is one entry of items, under its own id, with state, title, why, places, fix, data_risk and serious. from is [], and untestable is true only for a gap whose fix begins "{UNTESTABLE}".
+Each item of the list is one entry of items, under its own id, with state, title, why, places, fix, data_risk and serious. from is [].
 
 Each entry of issues has title, items (the ids it is about), what, steps, expected, actual, impact and done_when. A gap or an unproven claim has no steps, expected or actual unless they help: leave them out. Every item that stays is in exactly one issue, and no closed one is in any. When nothing stays, issues is [].'''
 

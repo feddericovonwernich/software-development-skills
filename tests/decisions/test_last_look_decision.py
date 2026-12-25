@@ -59,6 +59,12 @@ class LastLookDecisionTest(Refusing):
             (item,), _ = self.look(owed(data_risk=True), said(state=state))
             self.assertTrue(item['data_risk'] and owner_decides(item))
 
+    def test_whether_a_test_could_show_it_is_no_question_here(self):
+        """Every measured checker marked its unproven item, and was refused for it."""
+        for changes in (dict(untestable=True), dict(untestable=False), dict(fix='No test can show this: the clock decides it.')):
+            (item,), _ = self.look(owed(state='GAP'), dict(said(state='UNPROVEN'), **changes))
+            self.assertNotIn('untestable', item)
+
     def test_every_item_gets_a_state_and_nothing_new_enters(self):
         self.refused('ruling_incomplete', self.look, [owed(), owed('T2')], said())
         self.refused('invalid_ruling', self.look, owed(), [said(), said('T2')])

@@ -132,7 +132,11 @@ def check_shape(item, where):
         _refuse(code, f'{where} is {state}: say in fix what would resolve it')
     if state == 'UNPROVEN' and not item['fix']:
         _refuse(code, f'{where} is UNPROVEN: name in fix the smallest check that would settle it')
-    says = item['fix'].startswith(UNTESTABLE)
+
+
+def _check_untestable(item, where):
+    """Whether a gap that no test can show says so, with its reason. A tests round advances with such a gap."""
+    code, state, says = 'invalid_ruling', item['state'], item['fix'].startswith(UNTESTABLE)
     if item['untestable'] != says or item['untestable'] and state != 'GAP':
         _refuse(code, f'{where}: a gap no test can show has untestable true and a fix that begins "{UNTESTABLE}"')
     if says and not item['fix'][len(UNTESTABLE):].strip():
@@ -145,6 +149,7 @@ def _check_state(item, where, gate, carried):
     if state == 'GAP' and gate != 'tests':
         _refuse(code, f'{where}: a code review has no gaps. Give it BLOCK, LATER, WRONG or UNPROVEN')
     check_shape(item, where)
+    _check_untestable(item, where)
     if item['data_risk'] and state in ('LATER', 'UNPROVEN'):
         _refuse(code, f'{where} concerns private data, security or lost data: it cannot be {state}. Block it, ask the '
                       'owner, or show that it is wrong')
