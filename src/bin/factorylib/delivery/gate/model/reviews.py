@@ -68,7 +68,7 @@ def tests_correction(fields, inputs, reviews, production_evidence, fixer, histor
             pending = prior, events[link]
             reviews = [review for review in reviews[offset + 1:] if review[0] >= events[link]['after_rounds']]
             break
-    end, test_fixer = None, fixer
+    end, test_fixer, settled = None, fixer, False
     for offset, (index, link, prior, count, prior_fixer) in enumerate(reviews):
         if pending:
             # A failed replacement is not a new approval requiring another renewal.
@@ -87,20 +87,25 @@ def tests_correction(fields, inputs, reviews, production_evidence, fixer, histor
             if all(old_inputs.get(k) == following.get(k) for k in ('artifact', 'revision', 'baseline_revision')):
                 continue
         if old_digest == digest:
+            # That review checked the correction itself: a later one may also cite its latest producer's proof.
+            settled = settled or bool(previous) and fields['gate'] == 'tests' and approved(link, prior)
             if previous and end is None:
                 end, test_fixer = count, prior_fixer
             continue
         if old_digest and approved(link, prior):
             raise Failure('invalid_gate', 'Record test correction before replacing approved tests')
         previous = prior, {'after_rounds': index + 1, 'after_reports': 0, 'correction_scope': fields['scope']}
-        end, test_fixer = None, fixer
+        end, test_fixer, settled = None, fixer, False
     if pending and fields['gate'] == 'final':
         previous = pending
     if not previous:
         return None
     old, event = previous
-    candidate = {**fields, **provenance, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end]}
-    if not renewed(old, candidate, event):
+    candidate = {**fields, **provenance, 'inspection': {'inputs': inputs}}
+    proofs = [production_evidence[:end]]
+    if settled:
+        proofs.append([(position, 'fixer', evidence) for position, _, evidence in production_evidence])
+    if not any(renewed(old, {**candidate, 'production_evidence': proof}, event) for proof in proofs):
         if pending:
             return None  # An incomplete renewal still fails the gate.
         raise Failure('invalid_gate', 'Changed tests require a new test fixer and fresh baseline proof')

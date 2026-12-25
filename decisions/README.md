@@ -57,3 +57,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-051](ADR-051-a-checker-decides-what-blocks-a-review.md): A checker decides what blocks a review
 - [ADR-052](ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-becomes-issues.md): What a ticket leaves open gets a last look and becomes issues
 - [ADR-053](ADR-053-the-owner-can-name-a-delegate-who-answers-for-them.md): The owner can name a delegate who answers for them
+- [ADR-054](ADR-054-a-ticket-session-survives-more-than-one-factory-update.md): A ticket session survives more than one factory update

@@ -83,6 +83,22 @@ class TestsCorrectionTest(FailureCase):
                 self.assertEqual((found['original'], found['baseline_count'], checked[0][2:4]),
                                  (original[2], count, writer))
 
+    def test_an_approved_correction_may_cite_the_proof_of_its_latest_producer(self):
+        """After its approval other work can renew the review of the same tests, with an observation of any producer."""
+        rejected, first = (1, 'one', round_fields(2, OLD), 0, None), (3, 'two', round_fields(3), 1, ('test-fixer', 1))
+        earlier = [{'path': 'earlier.log', 'sha256': C}]
+        for name, production, approved, passes in (
+                ('a later author, approved', [fixed(2, earlier), (4, 'author', LOGS)], ['two'], True),
+                ('a later author, not approved', [fixed(2, earlier), (4, 'author', LOGS)], [], False),
+                ('its own fixer, before a later author', [fixed(2), (4, 'author', earlier)], ['two'], True),
+                ('only the rejected version\'s producer', [fixed(0)], ['two'], False)):
+            with self.subTest(name):
+                correct = lambda: self.correct([rejected, first], production, name='tests', approved=approved)
+                if passes:
+                    self.assertEqual(correct(), (None, []))
+                else:
+                    self.refuses('invalid_gate', correct)
+
     def test_a_renewal_supersedes_the_approval_it_names(self):
         approved = (1, 'one', round_fields(2, OLD), 0, None)
         renewal = [('one', 2)]

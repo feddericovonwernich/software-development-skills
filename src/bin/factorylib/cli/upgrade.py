@@ -58,8 +58,8 @@ def _binding(info):
 
 
 def _history(info):
-    # Only a vanished, never-prompted startup can be superseded. Retain every
-    # reservation so late startup acknowledgments cannot acquire the next slot.
+    # Only a vanished, never-prompted startup can be superseded, or a prompted one by a later
+    # build. Retain every reservation so late startup acknowledgments cannot acquire the next slot.
     base = _base(info)
     files = set(base.parent.glob(base.name + '*.json'))
     binding = _binding(info) if files else None
@@ -72,7 +72,8 @@ def _history(info):
         _require(path in files, 'Missing or conflicting upgrade history')
         files.remove(path)
         reservation, digest = _load(path)
-        check_upgrade_reservation(reservation, previous, binding, runtime.PANE.fullmatch)
+        check_upgrade_reservation(reservation, previous, binding, runtime.PANE.fullmatch,
+                                  prompted=current.reservation['build'] if current and current.sent else None)
         started = Path(prefix + '.started.json')
         receipt = receipt_sha = None
         if started in files:
@@ -83,7 +84,7 @@ def _history(info):
         sent = prompt in files
         if sent:
             files.remove(prompt)
-            check_upgrade_prompt(files, receipt, receipt_sha, lambda: _load(prompt)[0])
+            check_upgrade_prompt(receipt, receipt_sha, lambda: _load(prompt)[0])
         current = SimpleNamespace(reservation=reservation, digest=digest, started=started, receipt=receipt,
                                   receipt_sha=receipt_sha, prompt=prompt, sent=sent, index=index)
         previous = digest
@@ -159,7 +160,8 @@ def _plan(args, owner, view):
     status, pane = ticket['coordinator'], ticket['coordinator_pane']
     data = dict(dispatch=args.dispatch, session=session, pane=pane, worktree=info['worktree'],
                 writer=info['writer'], attempt=info['attempt'], record=info['record'])
-    hold = upgrade_hold(current, status)
+    build = producer()['factoryBuild']
+    hold = upgrade_hold(current, status, build)
     if hold:
         return dict(data, action=hold[0], reason=hold[1])
     require_upgradable_delivery(ticket.get('delivery', {}))
@@ -170,7 +172,7 @@ def _plan(args, owner, view):
         _require(_runtime.host(view, args.dispatch, info['claim_sha256'], info['worktree']) == (status, pane, session),
                  'Ticket session changed during reconciliation')
     _runtime.require_inactive(view, info['worktree'])
-    action, reason = upgrade_action(current, status, runtime.SETTLED, view[0])
+    action, reason = upgrade_action(current, status, runtime.SETTLED, view[0], build)
     if action == 'stop_required':
         return dict(data, action=action, reason=reason)
     if action == 'prompt':
@@ -182,7 +184,7 @@ def _plan(args, owner, view):
         return dict(data, action='prompt', session=target)
     if args.action == 'resume':
         require_startup_pane(args.pane, view[0], view[1], lambda: runtime.shell_only(args.pane, view[0][args.pane]))
-        suffix, reservation = upgrade_reservation(_binding(info), producer()['factoryBuild'], session, args.pane, current)
+        suffix, reservation = upgrade_reservation(_binding(info), build, session, args.pane, current)
         digest = _save(Path(f'{_base(info)}{suffix}.json'), reservation)
         data.update(pane=args.pane, upgrade_sha256=digest, run=info['run'], ticket=info['ticket'],
                     assignment=info['assignment'], feedback=entry['feedback'])
