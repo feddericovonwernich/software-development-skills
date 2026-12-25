@@ -97,7 +97,8 @@ def _decision_matches(outcome, intermediate):
 
 
 def _advanced(reviews, sessions, checkout):
-    """Where a checker decides, its own fresh session ruled on every round, and the last ruling approves."""
+    """Where a checker decides, its own fresh session ruled on every round, and the last ruling approves. No round before the
+    last one is approved, so a ruling among them counts as one since the last approval."""
     ruled = False
     for review in reviews:
         if not judged.checked(review):

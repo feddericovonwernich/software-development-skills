@@ -14,7 +14,7 @@ A reviewer's packet ends with the obligations of its gate: what the decision wei
 
 ## Checked rounds
 
-In a factory run, the test plan, the tests and the code of a slice or of the whole ticket are judged by a **checker** (ADR-051). Two reviewers report, the checker gives every finding a state, and its ruling alone decides whether the round advances. `round create` writes `ruling_rule: 1` in such a round. Architecture, `code/cumulative`, documentation, final and light rounds, every standalone delivery and every round without that line are judged by their verdicts, as the rest of this guide says.
+In a factory run, the test plan, the tests and the code of a slice or of the whole ticket are judged by a **checker** (ADR-051). Two reviewers report, the checker gives every finding a state, and its ruling alone decides whether the round advances. `round create` writes `ruling_rule: 2` in such a round. Architecture, `code/cumulative`, documentation, final and light rounds, every standalone delivery and every round without that line are judged by their verdicts, as the rest of this guide says.
 
 `objective inspect` shows the round's one `answer` and the `next` step that follows from it:
 
@@ -40,13 +40,15 @@ In a factory run, the test plan, the tests and the code of a slice or of the who
 | State | Meaning | Blocks |
 |---|---|---|
 | `BLOCK` | a real problem that must be fixed now | yes |
-| `GAP` | a missing test for an ordinary mistake | once: in the first ruling of a tests decision, unless no test could show it |
+| `GAP` | a missing test for an ordinary mistake | once: in the first ruling a tests decision ever gets, unless no test could show it. One about private data, security or lost data also in the first ruling after each approval or renewal |
 | `OWNER` | only the owner can say what is wanted | yes, until a ruling after the answer |
 | `LATER` | real, and can wait | no |
 | `UNPROVEN` | claimed and not shown, with the check that would settle it | no |
 | `WRONG`, `CLOSED` | not true, or fixed, with the place that shows it | no |
 
-A ruling is refused while a finding or an item it owes has no state. After a first tests ruling with gaps, a fixer changes the tests or gives a reason for each gap it leaves (`gap_reasons` of `factory_submit_outcome`, CLI `assignment complete --gap-reasons JSON`). The next review round needs that accepted outcome (`gaps_unanswered`), and the next ruling judges the reasons.
+A ruling is refused while a finding or an item it owes has no state. After a tests ruling that gaps held, a fixer changes the tests or gives a reason for each gap it leaves (`gap_reasons` of `factory_submit_outcome`, CLI `assignment complete --gap-reasons JSON`). The next review round needs that accepted outcome (`gaps_unanswered`), and the next ruling judges the reasons.
+
+An approval or a renewal does not make a new first ruling. A gap that does not hold its round stays open, with its id, for the code review and the last look. The checker's `claims.md` says which gaps hold its round. Until the next ruling, every fixer's task lists the gaps that held the last one and have no reason yet, also after a renewal or a round that ended without a ruling. A reason counts until a later accepted fixer was handed that same gap again. Once one fixer answered, an author may go on too. A round with `ruling_rule: 1`, from an earlier build, keeps its rule: there every gap holds again in the first ruling after each approval or renewal, and a renewal ends what its gaps ask for.
 
 ### Ask the owner
 

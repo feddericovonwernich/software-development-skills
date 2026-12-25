@@ -8,9 +8,9 @@ from pathlib import Path
 from ..core import Failure
 from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
-    REVIEWERS, answer_reason, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
-    checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
-    to_resolve, unpinned_limit,
+    REVIEWERS, answer_reason, asked, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished,
+    check_within_limit, checked_decision, fixer_gaps, gaps_that_hold, is_checked, latest_seats, owed, pins_ruling, reasons_that_count,
+    round_answer, standing, technical_digest, unpinned_limit,
 )
 from ..planning import DELEGATE_LIMITS, personal, within
 
@@ -78,7 +78,8 @@ def history(opened, brief, *, decision=None, checked=None, reports=None):
         if ('manifest' not in fields or fields.get('mode') != 'full' or fields.get('checklist') or not checked_decision(*key)
                 or decision is not None and key != tuple(decision)):
             continue
-        rows.append(dict(round=link, gate=key[0], scope=key[1], checked=is_checked(fields), renewed=renewed(key, index),
+        rows.append(dict(round=link, gate=key[0], scope=key[1], checked=is_checked(fields),
+                         rule=fields.get('ruling_rule'), renewed=renewed(key, index),
                          approved=approve(link, fields['binding']), bound=bound(fields),
                          **_verdicts(link, fields, checked.outcome)))
         last[key] = index
@@ -137,8 +138,8 @@ def owes(opened, brief, gate, scope, rows=None):
 
 def state(opened, brief, fields, link):
     """What the reviewer that continues and the checker of a checked round read: the decision's standing before the round,
-    what its next ruling owes, the verdicts behind that, its last ruling, the answers given to it, and the reasons a fixer gave
-    for the gaps it left."""
+    which gaps hold this round, what that ruling owes, the verdicts behind it, the last ruling, the answers given
+    to it, and the reasons a fixer gave for the gaps it left."""
     rows, _ = history(opened, brief)
     key = fields['gate'], fields['scope']
     mine = [row for row in rows if (row['gate'], row['scope']) == key]
@@ -148,22 +149,26 @@ def state(opened, brief, fields, link):
     digests |= {item['sha256'] for item in mine[index]['verdicts']}
     given = answers(opened)
     before_it = standing(mine[:index], mine[index]['renewed'], given)
-    ruled = before_it['ruled']
+    answered = before_it['ruled'] or before_it['batch']  # A fixer may answer after a renewal.
     questions = {item['id']: item for item in found['items'] if item['id'] in found['answered']}
-    return dict(standing=before_it, owes=found,
-                reasons=_gap_outcomes(opened, brief, key, ruled['rulings'][-1]['sha256'])[-1:] if ruled else [],
+    return dict(standing=before_it, holds=gaps_that_hold(mine[index], mine[:index]), owes=found, answered=answered,
+                reasons=_gap_outcomes(opened, brief, key, answered['rulings'][-1]['sha256']) if answered else [],
                 verdicts=[item for row in rows for item in row['verdicts'] if item['sha256'] in digests],
                 ruling=next((row['rulings'][-1] for row in reversed(mine[:index + 1]) if row['rulings']), None),
                 answers=[dict(item, question=questions[item['item']]) for item in given
                          if item['kind'] == 'item' and item['item'] in questions])
 
 
-def reasons_text(outcome, items):
-    """The reasons of one accepted fixer outcome for the gaps it left as they were, for those who judge them."""
-    titles = {item['id']: item['title'] for item in items}
-    rows = '\n\n'.join(f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items())
-    return (f"# Why gaps were left as they are\n\nThe fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
-            f'A reason is a claim: check it against the files.\n\n{rows}\n')
+def reasons_text(outcomes, items):
+    """The reasons of accepted fixer outcomes that count for the gaps they left as they were, for those who judge them, or ''."""
+    titles, counting, parts = {item['id']: item['title'] for item in items}, reasons_that_count(outcomes), []
+    for outcome in outcomes:
+        rows = [f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items()
+                if counting.get(identity) is outcome]
+        if rows:
+            parts.append(f"The fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
+                         'A reason is a claim: check it against the files.\n\n' + '\n\n'.join(rows))
+    return '# Why gaps were left as they are\n\n' + '\n\n'.join(parts) + '\n' if parts else ''
 
 
 def answers_title(given):
@@ -195,20 +200,19 @@ def _refuse_waiting(found):
 
 
 def admit_round(opened, brief, fields, inputs=None):
-    """Refuse a round of a checked decision at its limit, while a question waits, or before a fixer answered the gaps of
-    its first ruling. inputs: what a review round binds; None for a producing round."""
+    """Refuse a round of a checked decision at its limit, while a question waits, or before a fixer answered the gaps
+    that held its last ruling. inputs: what a review round binds; None for a producing round."""
     if not governed(opened, fields):
         return
     decision = fields['gate'], fields['scope']
     current = before(opened, brief, *decision)
     _require_open(opened, brief, fields, current)
-    needed = inputs is not None and fixer_gaps(current)
-    if needed:
+    claim = _claim(opened, brief, decision, current) if inputs is not None else None
+    if claim:
         from .handoff import retained_inputs
         root = Path(opened['delivery_root'])
-        ruled = retained_inputs(ledger(needed['round'], root, fields), root)['inputs']
-        check_gaps_answered(needed, _gap_outcomes(opened, brief, decision, needed['ruling']),
-                            technical_digest(ruled) != technical_digest(inputs))
+        ruled = retained_inputs(ledger(claim['row']['round'], root, fields), root)['inputs']
+        check_gaps_answered(claim, technical_digest(ruled) != technical_digest(inputs))
 
 
 def _require_open(opened, brief, fields, current):
@@ -220,6 +224,12 @@ def _require_open(opened, brief, fields, current):
     if found:
         _refuse_waiting(found)
     return found
+
+
+def _claim(opened, brief, decision, current):
+    """The gaps a fixer still answers (fixer_gaps): what the next review round waits for, and what a fixer's task offers."""
+    row = current['batch']
+    return fixer_gaps(current, _gap_outcomes(opened, brief, decision, row['rulings'][-1]['sha256'])) if row else None
 
 
 def _gap_outcomes(opened, brief, decision, ruling):
@@ -237,7 +247,7 @@ def _gap_outcomes(opened, brief, decision, ruling):
             bound = read_dispatch(Path(item['dispatch']))[0].get('ruling')
             outcome = _validate(link, item['assignment'], item['attempt'])[0]
             if bound and bound['sha256'] == ruling and outcome['status'] == 'COMPLETE':
-                found.append(dict(gap_reasons=outcome.get('gap_reasons', {}), assignment=item['assignment'],
+                found.append(dict(gaps=bound['gaps'], gap_reasons=outcome.get('gap_reasons', {}), assignment=item['assignment'],
                                   sha256=item['outcome_sha256']))
     return found
 
@@ -281,7 +291,9 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
         return
     decision = fields['gate'], fields['scope']
     if 'manifest' not in fields:
-        check_correction_role(_require_open(opened, brief, fields, before(opened, brief, *decision)), role)
+        current = before(opened, brief, *decision)
+        found = _require_open(opened, brief, fields, current)
+        check_correction_role(asked(found, _claim(opened, brief, decision, current), role)[2], role)
         return
     found = answer(opened, brief, link, fields)
     if found['answer'] == 'limit':
@@ -365,11 +377,12 @@ def producer_inputs(opened, brief, fields, metadata):
     if fields['gate'] == 'tests' and (gaps := carried_gaps(rows, fields['gate'], fields['scope'])):
         text += ('\n\n## Gaps the plan review left to the tests\n\nCover each one that is in scope here, or say in your report why '
                  'not.\n\n' + '\n'.join(_row(item) for item in gaps))
-    found = latest_answer(opened, brief, fields['gate'], fields['scope'])
-    blocks, gaps = to_resolve(found)
-    if not blocks and not gaps:
+    decision = fields['gate'], fields['scope']
+    claim = _claim(opened, brief, decision, before(opened, brief, *decision))
+    row, blocks, gaps = asked(latest_answer(opened, brief, *decision), claim, metadata['role'])
+    if row is None:
         return text
-    ruling = found['row']['rulings'][-1]
+    ruling = row['rulings'][-1]
     items = {item['id']: item for item in ruling['items']}
     metadata['ruling'] = dict(sha256=ruling['sha256'], blocks=blocks, gaps=gaps)
     text += ('\n\n## What the ruling asks for\n\nResolve every item below. Fix each everywhere it occurs, with the smallest change '
@@ -379,6 +392,9 @@ def producer_inputs(opened, brief, fields, metadata):
         text += ('\n\nFor each gap change or add a test that fails for the wrong product it describes. Do not answer that the code '
                  'review will check it. A gap you leave as it is needs its reason: pass it with your submission as gap_reasons, '
                  f"by id ({', '.join(gaps)}). The next ruling judges the reason.")
+        if claim and claim['answered']:
+            text += (' An earlier fixer answered this ruling already: keep the tests that cover these gaps, and give a reason for '
+                     'each one that you leave open. A reason given before no longer counts for a gap in this list.')
     if metadata['role'] == 'fixer' and fields['scope'] != 'plan':
         from ._lane_inputs import shipped_text
         text += f"\n\n{shipped_text('fixer-check')}"
