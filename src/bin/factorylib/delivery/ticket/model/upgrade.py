@@ -1,8 +1,8 @@
 """Upgrade: restarting the original ticket session on a new factory build (cli/upgrade.py).
 
 The upgrade history is a chain of startup reservations, each with an optional startup receipt and,
-last, the one committed prompt. Runtime observations a command makes only on the branch that needs
-them are callables, so it reads no more than before.
+once acknowledged, its one committed prompt. After a prompt the chain goes on only for another build (ADR-054).
+Runtime observations a command makes only on the branch that needs them are callables, so it reads no more than before.
 """
 from uuid import UUID
 
@@ -14,13 +14,15 @@ def upgrade_held(reason):
     return Failure('upgrade_held', reason)
 
 
-def check_upgrade_reservation(reservation, previous, binding, valid_pane):
+def check_upgrade_reservation(reservation, previous, binding, valid_pane, prompted=None):
     """Refuse a startup reservation that does not follow `previous`, bind the execution, or name a build, session and pane.
 
-    `valid_pane(pane)` says whether a pane id is a Herdr pane.
+    `prompted` is the build of the reservation before it, if that one was prompted: only another build restarts its
+    session. `valid_pane(pane)` says whether a pane id is a Herdr pane.
     """
     if not (reservation.get('previous') == previous and binding.items() <= reservation.items()
             and isinstance(reservation.get('build'), str) and reservation['build'].startswith('sha256:')
+            and reservation['build'] != prompted
             and isinstance(reservation.get('session'), dict) and reservation['session'].get('id')
             and isinstance(reservation.get('pane'), str) and valid_pane(reservation['pane'])):
         raise upgrade_held('Conflicting startup reservation')
@@ -35,12 +37,12 @@ def check_upgrade_receipt(receipt, digest, reservation):
         raise upgrade_held('Conflicting startup receipt')
 
 
-def check_upgrade_prompt(remaining, receipt, receipt_sha256, prompt):
-    """Refuse a prompt that is not the last original, after a receipt, committing exactly that receipt.
+def check_upgrade_prompt(receipt, receipt_sha256, prompt):
+    """Refuse a prompt that does not commit exactly the startup receipt before it.
 
     `prompt()` reads the prompt record.
     """
-    if not (not remaining and receipt and prompt() == {'started_sha256': receipt_sha256}):
+    if not (receipt and prompt() == {'started_sha256': receipt_sha256}):
         raise upgrade_held('Conflicting or uncertain upgrade prompt')
 
 
@@ -111,9 +113,15 @@ def require_original_host(session, build, matches):
         raise upgrade_held('Missing or conflicting original session transcript on its harness')
 
 
-def upgrade_hold(current, status):
-    """What an upgrade does before reconciling the delivery: (action, reason), or None to go on."""
-    if current and current.sent:
+def _of_this_build(current, build):
+    """Whether the last restart was made for this build. One made for another build is over: once acknowledged, its
+    session is stopped like the original before the next restart, whether or not it got its prompt (ADR-054)."""
+    return bool(current) and current.reservation['build'] == build
+
+
+def upgrade_hold(current, status, build):
+    """What an upgrade to `build` does before reconciling the delivery: (action, reason), or None to go on."""
+    if _of_this_build(current, build) and current.sent:
         return 'reconcile_prompt', 'Prompt committed, delivery uncertain; inspect the original session, never repeat it'
     if status in ('working', 'blocked'):
         return 'wait', 'Original session is still active'
@@ -127,13 +135,14 @@ def require_upgradable_delivery(delivery):
         raise upgrade_held('Reconcile the delivery originals, questions and effects')
 
 
-def upgrade_action(current, status, settled, panes):
-    """What an upgrade of a reconciled, inactive delivery does: (action, reason).
+def upgrade_action(current, status, settled, panes, build):
+    """What an upgrade of a reconciled, inactive delivery to `build` does: (action, reason).
 
-    'stop_required' for an idle original never restarted, 'prompt' for an acknowledged startup, and
-    'resume' once the previous session and any pending startup are gone. `panes` are the live panes.
+    'stop_required' for the idle original or an idle session restarted for another build, 'prompt' for a startup
+    acknowledged on this one, and 'resume' once the previous session and the pane of its last startup are gone.
+    `panes` are the live panes.
     """
-    if not current and status in settled:
+    if status in settled and (not current or current.receipt and not _of_this_build(current, build)):
         return 'stop_required', 'Have the operator stop only this verified idle session, then recheck'
     if current and current.receipt and status in settled:
         return 'prompt', None
