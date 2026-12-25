@@ -8,6 +8,8 @@ Use `factory_assignment_context` to inspect the assignment and `factory_submit_v
 factory --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict "$VERDICT" --body body.md --evidence-ref "$RETAINED_PATH"
 ```
 
+In a [checked round](../../../../docs/ticket/reviews.md#checked-rounds) give each problem as an entry of `findings` as the dispatch describes, and keep the body for what you checked and could not check: the checker rules on the entries.
+
 Choose explicitly; there is no default:
 
 - `APPROVED`: the exact dispatched decision and binding are supported.

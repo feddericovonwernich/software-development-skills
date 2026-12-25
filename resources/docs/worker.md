@@ -36,4 +36,16 @@ As the assigned reviewer, inspect the dispatch and decide independently. Publish
   --body findings.md --evidence-file check-output.txt
 ```
 
+In a [checked round](ticket/reviews.md#checked-rounds) the dispatch says how to review and what a finding holds. Give each problem as an entry of `findings` (CLI: `--findings FILE`), not only in the body: only an entry gets a state.
+
 Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply raw `--evidence-file FILE` or retained `--evidence-ref RELATIVE_PATH` entries instead of retyping hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
+
+## Check
+
+The checker of a [checked round](ticket/reviews.md#checked-rounds) reads both verdicts, the open items and the work, and gives each finding and item one state. It publishes with `factory_submit_ruling` (`body` and `items`); the dispatch lists what the ruling owes and how to sort it. The command refuses a ruling that leaves something without a state and names it. The CLI equivalent:
+
+```sh
+"$F" --root "$WORKTREE" artifact ruling "$DISPATCH" --items items.json --body ruling.md
+```
+
+A fixer whose task lists gaps from a ruling changes the tests, or gives the reason for each gap it leaves in `gap_reasons` of `factory_submit_outcome` (CLI: `assignment complete --gap-reasons JSON`).

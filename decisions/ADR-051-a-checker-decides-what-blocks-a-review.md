@@ -1,0 +1,99 @@
+# ADR-051: A checker decides what blocks a review
+
+## Status
+
+Accepted
+
+Changes [ADR-011](ADR-011-a-gate-round-has-one-approval.md) for the rounds named below: approval still has one owner, but there it no longer means that both reviewers approve.
+
+## Date
+
+2026-12-24
+
+## Context
+
+A full gate advanced only when two reviewers approved the same work (issue #199). Reviewers look for problems, and a fresh one always finds something. One rejection, of any weight, sent the work back, and the next fresh reviewer found something else. Tickets went round after round on findings that were wrong, not proven, or real but small. The coordinator could dispute a rejection, but it judged its own work's reviewers, and only once.
+
+The owner decided four things before the design:
+
+- A third agent, the checker, may approve a round although a reviewer asks for changes.
+- After five rounds without approval, the owner is asked.
+- Nothing real is dismissed. What is not taken care of becomes a GitHub issue with its context and proof.
+- Pull requests merge only on the owner's word, as before.
+
+## Options
+
+**Who decides what blocks**
+
+- **A: Tell the reviewers to reject less.** A reviewer that is told so also misses more, and still nobody compares two lists.
+- **B: The coordinator sorts the findings.** It wants the ticket to advance, and it dispatched the work it would judge.
+- **C: A majority of three reviewers.** It counts opinions. A real problem that one reviewer found would lose.
+- **D: A separate checker that sees both lists, the work and what is still open, and must give every finding a state with its reason.** It costs one more session in each round.
+
+**Where the rule applies**
+
+- **E: Every gate.** Architecture has no test that catches a wrong approval later. The cumulative review and the documentation review are the last look before closure.
+- **F: Test plans, tests and code, before the cumulative review.** What the checker lets pass there is seen again.
+
+**What happens with work already started**
+
+- **G: Judge every open round by the new rule.** Old verdicts have no findings with ids, and a round would change its meaning after it was reviewed.
+- **H: Write the rule in the round when it is created.** Two rules live side by side for as long as old deliveries do.
+
+**What happens with what is left**
+
+- **I: List it in the final report.** Nobody reads it again.
+- **J: Refuse to close the ticket until each item has an end.** It adds a step to closure.
+
+## Decision
+
+**D, F, H and J.**
+
+### One answer, one owner
+
+"May this round advance, and if not, who acts next?" belongs to GateRound, inside `check_round`. It gives one of `approve`, `staff`, `check`, `operational`, `correct`, `ask` and `limit` (`delivery/gate/model/checked.py`). The review status, corrections, retained verification, blockage, `round create`, dispatch and closure take that answer.
+
+Checked decisions are `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slice-NN` and `code/ticket` on the full path of a factory run. The round carries `ruling_rule: 1`. A standalone delivery stays as it was, since it has no journal and so no verified answer of its owner.
+
+### The checker
+
+- It has a lane of its own in the round's ledger, outside the reviewer seats, with its own prerequisite and budget, and its own entry in the model map (`reviewChecker`). It is always a fresh session, and never one that wrote, fixed, verified or reviewed that decision.
+- It starts only when both verdicts are accepted and no other review of the decision is unfinished. From then on nothing more is reviewed on that round or an earlier one, so an accepted ruling can never be missing a verdict.
+- It gives each finding and each item still known a state: `BLOCK`, `GAP` (a missing test), `LATER`, `WRONG`, `UNPROVEN`, `OWNER` or `CLOSED`. The factory lists what a ruling owes in its dispatch and refuses one that leaves something out, calls something wrong or closed without a place that shows it, calls it unproven without naming the check that would settle it, or puts off a problem with private data, security or lost data.
+- Verdicts, rulings, the diff and the open items reach only the lanes that may see them, with digests, outside what the round binds. Reviewer B's dispatch refuses them.
+
+### What blocks
+
+- A `BLOCK` and an `OWNER` item block. A `GAP` blocks once, in the first ruling of a tests decision, so that all missing tests are written in one batch; not when no test could show the problem, and never in a plan. A fixer then changes the tests or gives a reason for each gap it leaves, and the next ruling judges the reasons.
+- A reviewer that reports `BLOCKED` could not review. The coordinator's disposition routes that as before.
+- Five review rounds may end without approval since the decision's last approval or renewal. The owner can grant more, or answer an `OWNER` item, on the factory's native form. An `OWNER` item about how to build the confirmed scope can be answered by a decision the factory may take itself ([ADR-045](ADR-045-the-owner-s-standing-permissions-are-a-project-record-the-factory-asks.md)). An answer never approves: the next ruling judges the work against it.
+
+### Leftovers
+
+TicketDelivery owns that nothing is lost (`delivery/ticket/model/leftovers.py`). Closure is refused while a checked round has a finding without a ruling, a `BLOCK` or an `OWNER` item, or a `GAP`, `LATER` or `UNPROVEN` item without an end. An end is an issue read back from GitHub, a Tech Debt ticket where there is no such repository, or a question that waits for the owner. With such a question the ticket can be Done, but the factory run cannot end. Only a later ruling can say that an item is fixed or untrue. The factory writes the issue's text, with a marker that finds it again.
+
+### Where the code asked for a choice
+
+- **The limit counts old rounds.** Rejected rounds from before the rule count for a decision that goes on under it. Not counting them would give a decision that already failed four times five more.
+- **A new round is refused while the owner is asked**, not only at the limit. A new round would throw away the question.
+- **What a ruling owes is fixed when the checker's dispatch is prepared.** A finding cannot arrive later, since the snapshot is closed. An owner's answer can, and the next ruling takes it.
+- **A decision that left the route hands its open items to the next ruling of the same gate.** Without such a ruling, closure still names them.
+- **The marker of an issue names the ticket and the item, not the ruling.** So an item stated again by a later ruling finds its issue again. The end itself is bound to the ruling and has to be recorded again, which makes someone look at the issue after the change.
+- **A closed issue is no end.** Someone may have closed it as fixed, and only a ruling says that.
+- **`schedule release` is the end of a factory run**, and it is also how a coordinator stops before an update. `--unfinished` says that the run goes on later.
+- **The owner's word for an ordinary issue is not checked by the factory yet.** The coordinator is told to ask. The standing permission for it, creation by the factory itself and the search for an equal issue come in a later change, together with a check of each leftover on the finished product.
+
+## Results
+
+Measured before the change with made-up cases and with copies of real reviews, on the models of the seats: 12 loops of 24 rounds in which Reviewer B stayed fresh. The gate passed in all of them. In every round that was approved, Reviewer B still asked for changes, so without the checker none would have ended there. Not measured: Reviewer A continuing one session across rounds, which the factory does and the tests did not, and the states `OWNER` and `CLOSED` in a long series. The texts that ship are the measured ones with three changes: the names of the files a dispatch really has, no next step for the code checker, since the factory names it, and one sentence that keeps `OWNER` for a question the decision cannot advance without. The first real ticket is to be read by a person, every `WRONG` and `UNPROVEN` item included.
+
+## Consequences
+
+- One agent can let a real problem pass. What stands against it: it must name a place for every "wrong", it cannot put off a data risk, the cumulative review looks at the whole ticket with two approvals, and every item it leaves is kept until it has an end.
+- Every checked round costs one more session, of a strong model.
+- Rounds created before the update are judged by their two verdicts forever. The code keeps both rules.
+- The model map has a new required entry. An update brings it; a map changed by hand is refused until the entry is added, as with every new seat.
+- Reviewers must give findings as entries with ids. A verdict that rejects without one is refused at publication.
+- A ticket with leftovers takes more steps to close, and a factory run can wait for its owner.
+- Two rulings can disagree about one item. The last one of its own decision counts.
+- The issue text removes paths of the machine and the run and refuses what looks like a credential. It cannot know every private detail, so a person or the coordinator reads it before it is published.

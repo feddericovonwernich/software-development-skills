@@ -4,7 +4,7 @@ Every factory lane runs on OMP or on Claude Code, chosen per seat of the model m
 
 ## The model map
 
-Factory startup models are versioned in [`resources/factory-models.json`](../resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The map has nine entries; the file itself holds the defaults. Each review pair spans two model families, and Reviewer A is never from the authors' family:
+Factory startup models are versioned in [`resources/factory-models.json`](../resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The map has ten entries; the file itself holds the defaults. Each review pair spans two model families, and Reviewer A is never from the authors' family:
 
 | Entry | Runs | Default |
 |---|---|---|
@@ -16,9 +16,10 @@ Factory startup models are versioned in [`resources/factory-models.json`](../res
 | `worker` | Every other author, fixer and verifier (tests, code, documentation, final) | OMP `openai-codex/gpt-6-luna` |
 | `reviewerA` | Contextual Reviewer A of every other gate, and the single reviewer on light | Claude Code `claude-sonnet-5-5` |
 | `reviewerB` | Fresh Reviewer B of every other gate | OMP `openai-codex/gpt-6.1-terra` |
+| `reviewChecker` | The checker that decides what blocks a test plan, tests or code round of a factory run, always a fresh session ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)) | Claude Code `claude-opus-5-6` |
 | `retryUpgradeModel` | A lane relaunched after an authorized upgrade: one model per harness | OMP `openai-codex/gpt-6.2-sol`, Claude Code `claude-opus-5-5` |
 
-A worker's seat follows its workflow gate and review mode, not the pane role ([ADR-034](../decisions/ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md)). A map without some seat is refused at startup (`Missing model for …`), so a customized map from before the reviewer seats must add them. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable.
+A worker's seat follows its workflow gate and review mode, not the pane role ([ADR-034](../decisions/ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md)). A map without some seat is refused at startup (`Missing model for …`), so a customized map from before the reviewer seats or the checker's must add them. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable.
 
 `retryUpgradeModel` limits new worker escalations. Repairing a dependency or replacing a worker does not reset the objective’s retry budget or lower the retained model. Use [objective inspection](../resources/docs/ticket/objectives.md#execution-objectives) to distinguish unfinished work from a ticket blocker. On OMP, `/factory-continuity pause` and `/factory-continuity resume` in the coordinator TUI control automatic handoff wakes for that session; Claude Code lanes have no such command. A wake requests inspection; it does not accept work or authorize a launch.
 
@@ -49,13 +50,14 @@ For example, to run the workers on Claude Code and keep both orchestrators and e
   "worker": {"harness": "claude", "model": "claude-haiku-5-5"},
   "reviewerA": "openai-codex/gpt-6.1-terra",
   "reviewerB": {"harness": "claude", "model": "claude-sonnet-5-5"},
+  "reviewChecker": {"harness": "claude", "model": "claude-opus-5-6"},
   "retryUpgradeModel": {"omp": "openai-codex/gpt-6.2-sol", "claude": "claude-opus-5-5"}
 }
 ```
 
 `retryUpgradeModel` is either one model id or `{"omp": ..., "claude": ...}`. Each entry is the upgrade target of a lane on that harness; one id is the target of the harness that runs it. Startup refuses a map that names no target for a harness some seat runs on, so every lane can be upgraded or, when it already runs its target, retained. An upgrade names the seat of the lane it is for (`retry record --seat`, from `dispatch inspect`): that seat's harness decides the target, the prior model is the one that seat's lanes run, and the model it retains reaches only that seat's lanes ([ADR-034](../decisions/ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md)).
 
-`./.software-factory/bin/factory runtime harnesses` lists the harnesses the map uses and fails on an invalid seat or upgrade target. `factory runtime models` lists the exact models it names. `factory runtime lane COMPONENT [--gate G] [--review-mode contextual|fresh|independent]` shows the seat, harness and model a lane would start with; give the review mode for a reviewer, whose seat depends on it. Every lane starts through `.software-factory/bin/software-factory-lane`, which asks the CLI and runs `software-factory-omp` or `software-factory-claude`. The harness is chosen per seat ([ADR-030](../decisions/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)). A session keeps the harness it was launched on: a live contextual Reviewer A is still prompted in its own session after its seat moves, and the move takes effect for the next session launched; relaunching or resuming a session whose seat has moved to another harness is refused.
+`./.software-factory/bin/factory runtime harnesses` lists the harnesses the map uses and fails on an invalid seat or upgrade target. `factory runtime models` lists the exact models it names. `factory runtime lane COMPONENT [--gate G] [--review-mode contextual|fresh|independent|checker]` shows the seat, harness and model a lane would start with; give the review mode for a reviewer, whose seat depends on it. Every lane starts through `.software-factory/bin/software-factory-lane`, which asks the CLI and runs `software-factory-omp` or `software-factory-claude`. The harness is chosen per seat ([ADR-030](../decisions/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)). A session keeps the harness it was launched on: a live contextual Reviewer A is still prompted in its own session after its seat moves, and the move takes effect for the next session launched; relaunching or resuming a session whose seat has moved to another harness is refused.
 
 ## Claude Code lanes
 
