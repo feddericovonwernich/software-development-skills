@@ -1,4 +1,5 @@
 """Rounds of a factory run that a checker rules on (ADR-051): both seats report, and the ruling decides."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -301,6 +302,18 @@ class CheckedFixture(PublishingFixture):
         """The lane's attempt ends without a result: its dispatch is settled and its stall recorded."""
         self.call('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
         self.record_lane(prepared, 'stalled', **expected)
+
+    @contextmanager
+    def claimed(self, path):
+        """A claim beside each dispatch of a round that this fixture never launched, for a reader that asks for it."""
+        claims = [claim for row in metadata(Path(path))['assignments'] if not (claim := Path(row['dispatch'] + '.launch.json')).exists()]
+        for claim in claims:
+            claim.write_text('{}')
+        try:
+            yield
+        finally:
+            for claim in claims:
+                claim.unlink()
 
     def exhaust_checker(self, path):
         """Every attempt of a round's checker ends without a result, until only the owner can renew its budget."""

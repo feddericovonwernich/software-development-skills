@@ -101,6 +101,8 @@ def current(manifest, checkout):
     closure_path = root / f"closure-{report['closure_sha256']}.json"
     if digest(closure_path) != report['closure_sha256']:
         raise ValueError('Changed closure')
+    from verification.reviews import looked  # It reads originals with this module.
+    looked(brief, json.loads(closure_path.read_bytes()), root)
     closure = factory(checkout, 'closure', 'check', closure_path)
     if closure['report_sha256'] != handoff['report_sha256'] or closure['ticket'] != attempt['ticket']:
         raise ValueError('Closure differs from accepted ticket')
