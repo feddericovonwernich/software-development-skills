@@ -101,6 +101,8 @@ class FilingDecisionTest(Refusing):
             self.assertIn(expected, row['body'])
         for private in ('/work', '/home', '@someone', OPENED['run'], OPENED['ticket']):
             self.assertNotIn(private, row['body'])
+        files, = self.plan([entry()], merge=dict(MERGED, reviewed=None))
+        self.assertNotIn('The review saw this', files['body'])
         merged, = self.plan([entry()])
         self.assertIn('The review saw this in `r1`. The change was merged with `m1`, which can hold more', merged['body'])
 
@@ -125,6 +127,22 @@ class FilingDecisionTest(Refusing):
         self.assertEqual(row['items'], ['T2'])
         row, = self.plan(both, [answered('fix')], issues=shared)
         self.assertEqual(row['items'], ['T2'])
+
+    def test_the_rest_of_a_group_says_what_is_already_settled(self):
+        """R2-M2: its title and prose were written for all of it."""
+        changed = dict(reviewed='r1', commit='m2', changed=True)
+        both, said = [entry(), entry('T2')], [answered('fixed: it counts zero', merged='m2'), answered('issue', 'T2', **WHERE, merged='m2')]
+        row, = self.plan(both, said, issues=[issue('T1', 'T2')], merge=changed)
+        self.assertEqual((row['items'], row['basis']), (['T2'], 'owner'))
+        self.assertTrue(row['body'].startswith('Not part of this issue, already settled: Problem T1.\n'))
+        row, = self.plan(both, issues=[issue('T1', 'T2')])
+        self.assertNotIn('Not part of this issue', row['body'])
+
+    def test_an_answer_after_the_end_is_refused(self):
+        """R2-M1."""
+        filed, = leftovers([entry()], [leftover_end(entry(), 'issue', URL, 1)], [])
+        for goes in ('fix', 'issue', URL):
+            self.assertIn(URL, self.refused('leftover_ended', leftover_goes, filed, goes))
 
     def test_a_request_without_an_answer_is_known(self):
         """A-M5."""

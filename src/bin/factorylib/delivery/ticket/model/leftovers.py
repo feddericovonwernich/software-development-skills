@@ -161,11 +161,17 @@ def require_by_hand(entry, kind, closed, following):
                                         f'them. A ticket is recorded only once the closure is made. Next: {following}')
 
 
+def _require_open(entry):
+    """Refuse another end, or a word of the owner that comes after it and would change nothing."""
+    end = entry.get('end')
+    if end and end['kind'] != 'owner':
+        raise Failure('leftover_ended', f"{entry['item']['id']} already has its end, and it stays: {end['kind']}, {end['at']}. To have the "
+                                        'problem fixed, plan that as a ticket of its own')
+
+
 def require_end(entry, kind):
     """Refuse an end that needs the owner's decision first, or that replaces one."""
-    item, end = entry['item'], entry['end']
-    if end and end['kind'] != 'owner':
-        raise Failure('leftover_ended', f"{item['id']} already has its end: {end['kind']}, {end['at']}")
+    _require_open(entry)
     if kind != 'owner' and not (kind == 'ticket' and entry['goes'] == 'fix' and entry.get('look')):
         require_issue_chosen(entry)
 
@@ -180,7 +186,8 @@ def require_issue_chosen(entry):
 
 
 def leftover_goes(entry, goes):
-    """What the owner's answer to where a leftover goes binds."""
+    """What the owner's answer to where a leftover goes binds. entry: the item with its recorded end, whatever they said before."""
+    _require_open(entry)
     item, looked = entry['item'], entry.get('look')
     goes = ' '.join((goes or '').split())
     if looked and is_fixed(goes):

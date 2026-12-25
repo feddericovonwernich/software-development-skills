@@ -23,6 +23,13 @@ from .leftover import _brief, ends, found_now, issue_at, machine, marker_of, rec
 from .round import locked
 
 
+def _reviewed(root, closure):
+    """The commit that the last review of the product judged, or None where it judged files that no commit held."""
+    revision = [entry['revision'] for entry in closure['rounds'] if 'revision' in entry][-1]
+    found = runtime.git(root, 'rev-parse', '--verify', '--quiet', '--end-of-options', f'{revision}^{{commit}}', check=False)
+    return found.stdout.strip() or None
+
+
 def _case(opened, brief, asking=None):
     """What is still to file for this delivery, with the texts, where they go and what was merged. asking: an item the owner is
     asked about, whose earlier answer does not count."""
@@ -33,7 +40,7 @@ def _case(opened, brief, asking=None):
     root, closed = Path(opened['worktree']), bool(_last_look.closed_on(opened, brief))
     repository = _permissions.issues_at(root)
     merge = delivered_merge(opened, repository) if closed and repository else dict(commit=None, changed=False, differences=[])
-    merge['reviewed'] = accepted_closure(opened, brief)['revision'] if closed else None
+    merge['reviewed'] = _reviewed(root, accepted_closure(opened, brief)) if closed else None
     where, marker = filing_where(repository), marker_of(opened, brief)
     issues = plan_filing(look, found_now(opened, brief, asking=asking), where, merge, *machine(opened), marker)
     return SimpleNamespace(opened=opened, brief=brief, root=root, closed=closed, repository=repository, where=where, merge=merge,
@@ -66,9 +73,7 @@ def answer_binding(opened, brief, entry, goes):
     if goes != 'issue':
         return {}
     found = _case(opened, brief, entry['item']['id'])
-    issue = next((issue for issue in found.issues if entry['item']['id'] in issue['items']), None)
-    if issue is None:
-        raise Failure('leftover_ended', f"{entry['item']['id']} already has its end: {entry['end']['kind']}, {entry['end']['at']}")
+    issue = next(issue for issue in found.issues if entry['item']['id'] in issue['items'])
     if issue['waits'] and issue['waits']['code'] != 'owner_answer_required':
         raise Failure(issue['waits']['code'], issue['waits']['message'])
     return dict(found.where or {}, text=[issue['title'], issue['body']], differences=found.merge['differences'],

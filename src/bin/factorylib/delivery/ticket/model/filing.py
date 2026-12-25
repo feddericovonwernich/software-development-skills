@@ -46,14 +46,17 @@ def _section(entry, marker, roots, home):
     return '\n\n'.join([*lines, marker])
 
 
-def issue_text(issue, entries, marker, merge, roots, home):
+def issue_text(issue, entries, marker, merge, roots, home, settled=()):
     """The issue for these items of one entry of the last look: title, body and each item's section. marker: gives an item its
-    marker; merge: {reviewed, commit}, the commit that was closed and the one that merged it, each None before that."""
+    marker; merge: {reviewed, commit}, the commit that was reviewed and the one that merged it, each None where there is none.
+    settled: the titles of the entry's other items, since its prose was written for all of them."""
     sections = {entry['item']['id']: _section(entry, marker(entry['item']['id']), roots, home) for entry in entries}
     seen = [f"The review saw this in `{merge['reviewed']}`."] if merge['reviewed'] else []
     seen.append(f"The change was merged with `{merge['commit']}`, which can hold more than the review saw." if merge['commit'] else
                 'The change is not merged yet.')
-    parts = [public_text(issue['what'], roots, home),
+    left_out = '; '.join(' '.join(title.split()) for title in settled)
+    parts = [*([public_text(f'Not part of this issue, already settled: {left_out}.', roots, home)] if settled else []),
+             public_text(issue['what'], roots, home),
              *(f'## {heading}\n\n{public_text(issue[name], roots, home)}' for name, heading in _HEADINGS if issue.get(name)),
              '## What the review left open', *sections.values(), ' '.join(seen)]
     return dict(title=short_title(public_text(issue['title'], roots, home)), body='\n\n'.join(parts) + '\n', sections=sections)
@@ -85,7 +88,8 @@ def plan_filing(look, found, where, merge, roots, home, marker):
         left = [entries[name] for name in issue['items'] if entries[name]['end'] is None and entries[name]['goes'] != 'fix']
         if not left:
             continue
-        text = issue_text(issue, left, marker, merge, roots, home)
+        settled = [entries[name]['item']['title'] for name in issue['items'] if entries[name] not in left]
+        text = issue_text(issue, left, marker, merge, roots, home, settled)
         waits, bases = None, [_basis(entry, where or dict(repository=None, public=False), changed) for entry in left]
         asked = [entry['item']['id'] for entry, basis in zip(left, bases) if basis is None]
         if asked:

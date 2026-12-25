@@ -69,7 +69,7 @@ class FilingTest(LookFixture):
         """A-M1, A-M6: a corrective ticket is then the end, and the ticket is handed over."""
         self.left_open(T1='UNPROVEN')
         self.look([self.looked('T1', 'UNPROVEN')], [issue('T1')])
-        marker = delivery_marker(dict(ticket=self.ticket, run=self.record.parents[2].name), dict(rule=1))('T1')
+        marker = self.leftovers()['T1']['marker']
         self.end_by_ticket(self.another_ticket(marker), status=1, violation='leftover_filed')  # Not before the closure.
         self.close_looked()
         self.transition('Done', '--manifest', self.reviews.root / 'closure.json')
@@ -83,6 +83,22 @@ class FilingTest(LookFixture):
 
     def end_by_ticket(self, ticket, **expected):
         return self.cli('leftover', 'end', self.record, 'T1', '--ticket', ticket, **expected)
+
+    def test_an_answer_that_comes_after_the_issue_changes_nothing_and_says_so(self):
+        """R2-M1: the owner was asked, the issue was filed, and then they approved."""
+        self.looked_at('T1')
+        self.merged('file-issues')
+        request = self.ask_owner('--leftover', 'T1', '--goes', 'fix')
+        self.file()
+        self.owner_says(request, status=1, violation='leftover_ended')
+        self.assertIsNone(self.leftovers()['T1']['goes'])
+        self.cli('schedule', 'release')
+
+    def test_the_commit_an_issue_names_as_reviewed_exists(self):
+        """A review of files that no commit held names their digest."""
+        head = self.git('rev-parse', 'HEAD', cwd=self.worktree).stdout.decode().strip()
+        for revision, named in ((head, head), ('a' * 64, None), ('b' * 40, None)):
+            self.assertEqual(_filing._reviewed(self.worktree, dict(revision='later', rounds=[dict(revision=revision), {}])), named)
 
     def test_a_repository_that_becomes_public_during_the_search_gets_nothing(self):
         """A-M5."""

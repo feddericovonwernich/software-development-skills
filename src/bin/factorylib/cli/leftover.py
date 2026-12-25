@@ -55,7 +55,7 @@ def require_closable(opened, brief, current, reports=None):
 
 def owner_subject(opened, brief, identity, goes):
     """What the owner is asked about where a leftover goes: (the subject, its decision)."""
-    entry = find_leftover(found_now(opened, brief), identity)
+    entry = find_leftover(found_now(opened, brief, asking=identity), identity)
     subject = leftover_goes(entry, goes)
     if entry.get('look'):
         from ._filing import answer_binding
@@ -117,21 +117,21 @@ def _open(args):
 
 def _next_filed(record, item, goes):
     if goes == 'fix':
-        return (f"before the ticket is closed, correct it in the decision that owns the work; after it, a corrective ticket: leftover end "
+        return (f"before the ticket is closed, correct it in the decision that owns the work; after it, a corrective ticket with this marker: leftover end "
                 f"{record} {item['id']} --ticket ID")
     if owner_decides(item) and goes is None:
         return f"review answer-request {record} --leftover {item['id']} --goes {owner_answers(item)}"
     return f'leftover file {record} --check, once the pull request is merged'
 
 
-def _view(record, entry, wanted):
-    """An item, its end and its next step. wanted: this delivery's closure asks for a last look."""
-    item, end = entry['item'], entry['end']
+def _view(opened, brief, entry):
+    """An item, its end and its next step."""
+    record, item, end = opened['record'], entry['item'], entry['end']
     if end and end['kind'] != 'owner':
         following = None
     elif entry.get('look'):
         following = _next_filed(record, item, entry['goes'])
-    elif wanted:
+    elif _last_look.wanted(opened, brief):
         following = f'leftover look {record}, once every gate is approved'
     elif owner_decides(item) and entry['goes'] is None:
         following = f"review answer-request {record} --leftover {item['id']} --goes issue|PLACE"
@@ -141,12 +141,11 @@ def _view(record, entry, wanted):
     return dict(id=item['id'], state=item['state'], title=item['title'], data_risk=item['data_risk'],
                 serious=item.get('serious', False), ruling=entry['ruling'],
                 decision=f"{entry['gate']}/{entry['scope']}", end=end, goes=entry['goes'], filed_before=entry['filed_before'],
-                next=following)
+                marker=marker_of(opened, brief)(item['id']), next=following)
 
 
 def views(opened, brief):
-    wanted = _last_look.wanted(opened, brief)
-    return [_view(opened['record'], entry, wanted) for entry in found_now(opened, brief)]
+    return [_view(opened, brief, entry) for entry in found_now(opened, brief)]
 
 
 def view(args):
@@ -158,7 +157,7 @@ def _by_hand(opened, brief, identity, kind='issue'):
     """A leftover that somebody files by hand. For a delivery with a last look the factory files the issues itself."""
     entry = find_leftover(found_now(opened, brief), identity)
     if _last_look.wanted(opened, brief):
-        require_by_hand(entry, kind, bool(_last_look.closed_on(opened, brief)), _view(opened['record'], entry, True)['next'])
+        require_by_hand(entry, kind, bool(_last_look.closed_on(opened, brief)), _view(opened, brief, entry)['next'])
     return entry
 
 
@@ -248,7 +247,7 @@ def end(args):
         kind = 'issue' if args.issue else 'ticket' if args.ticket else 'owner'
         entry = _by_hand(opened, brief, args.item, kind)
         if kind == 'owner' and entry['end']:
-            return _view(opened['record'], entry, False)
+            return _view(opened, brief, entry)
         require_end(entry, kind)
         marker = marker_of(opened, brief)(entry['item']['id'])
         if kind == 'owner':
