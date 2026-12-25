@@ -6,9 +6,12 @@ import type { Host } from './host';
 import { nonDefault, ownHarness, promptAgent, requireUnusedName, reserveWorkerPane, startAgent } from './runtime';
 import { components } from './vocabulary';
 
-async function upgrade(factory: string, cwd: string, ...args: string[]) {
+// It checks the whole delivery, which takes a minute on a long one. A cancelled caller starts no further step.
+async function upgrade(factory: string, cwd: string, caller: AbortSignal | undefined, ...args: string[]) {
+  caller?.throwIfAborted();
+  const limit = AbortSignal.timeout(300_000);
   const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'upgrade', ...args],
-    { env: { ...process.env }, timeout: 300_000 }); // It checks the whole delivery, which takes a minute on a long one.
+    { env: { ...process.env }, signal: caller ? AbortSignal.any([caller, limit]) : limit });
   if (code !== 0) throw new Error(`Ticket upgrade: ${stderr.trim() || stdout.trim()}; inspect the original before retrying`);
   const report = JSON.parse(stdout);
   if (!report.ok || !report.data) throw new Error('Unverified ticket upgrade response');
@@ -26,7 +29,7 @@ export function installUpgradeHost(host: Host, factory: string) {
       if (!dispatch || !path) throw new Error('Missing original ticket session');
       process.env.SOFTWARE_FACTORY_UPGRADE_INSTANCE = randomUUID();
       const harness = ownHarness();
-      await upgrade(factory, ctx.cwd, 'attach', dispatch, '--id', ctx.session.id(), '--path', path,
+      await upgrade(factory, ctx.cwd, undefined, 'attach', dispatch, '--id', ctx.session.id(), '--path', path,
         ...(harness ? ['--harness', harness] : []));
     } catch (error) {
       process.stderr.write(`Cannot attach upgraded ticket host: ${error}\n`);
@@ -42,7 +45,7 @@ export function installUpgrade(host: Host, factory: string, parentTrace: () => s
     description: 'Inspect and resume the exact stopped ticket session in its original checkout. Never stops a live session or retries a committed prompt.',
     parameters: host.zod.object({ dispatch: host.zod.string().regex(/^\/[^\x00-\x1f\x7f]+$/) }).strict(),
     async execute({ dispatch }, ctx) {
-      const command = (action: string, ...args: string[]) => upgrade(factory, ctx.cwd, action, dispatch, ...args);
+      const command = (action: string, ...args: string[]) => upgrade(factory, ctx.cwd, ctx.signal, action, dispatch, ...args);
       const plan = await command('inspect');
       if (plan.action !== 'resume' && plan.action !== 'prompt') {
         return { content: [{ type: 'text', text: JSON.stringify(plan) }] };

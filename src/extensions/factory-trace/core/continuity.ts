@@ -279,7 +279,7 @@ export function installContinuity(host: Host, factory: string, component: string
     const controller = new AbortController();
     active = controller;
     const unsubscribe = ctx.ui.onTerminalInput?.(() => { controller.abort(); return undefined; });
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(record && !dispatch ? 120_000 : 30_000)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(dispatch ? 30_000 : 120_000)]);
     const current = () => !signal.aborted && process.env.SOFTWARE_FACTORY_DELIVERY_RECORD === record &&
       ctx.session.id() === session && ctx.session.file() === file &&
       ctx.idle() && ctx.pendingMessages() === false && ctx.ui.editorText() === '';
