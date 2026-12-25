@@ -98,6 +98,11 @@ class LastLookDecisionTest(Refusing):
         self.refused('invalid_ruling', ruling_fields, dict(gate='tests', scope='ticket', owes=dict(gate='tests', findings=[], items=[])), {}, [],
                      [issue('T1')])
 
+    def test_the_fields_of_a_reviews_ruling_may_be_left_empty_here(self):
+        empty = dict(rule='', steps='', expected='', actual='', impact='')
+        self.assertEqual(self.look(owed(), said(**empty)), self.look(owed(), said()))
+        self.assertIn('steps', self.refused('invalid_ruling', self.look, owed(), said(steps='Count an empty list.')))
+
 
 def decision(revision='c1', **inputs):
     return dict(dict(revision=revision, artifact=[dict(path='a', sha256='1')]), **inputs)

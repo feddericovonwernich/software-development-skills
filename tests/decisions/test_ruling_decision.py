@@ -57,6 +57,14 @@ class RulingDecisionTest(unittest.TestCase):
         self.assertEqual(short_ref(finding_ref(A, 'F1')), 'a' * 12 + ':F1')
         self.assertEqual(short_ref(finding_ref(A)), 'a' * 12)  # N9: a rejection from before findings had ids.
 
+    def test_an_empty_field_of_the_other_kind_of_ruling_says_nothing(self):
+        """A harness that fills in every optional field sends it, although only the last look says what is serious."""
+        plain = check_ruling(owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK')])
+        self.assertEqual(check_ruling(owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK', serious=False)]), plain)
+        for more in (dict(serious=True), dict(serious=0), dict(serious=[]), dict(severity='')):
+            with self.subTest(more=more):
+                self.refused('invalid_ruling', check_ruling, owes(items=[dict(id='T1-1')]), [item('T1-1', 'BLOCK', **more)], says='unknown')
+
     def test_every_finding_and_every_item_gets_a_state(self):
         owed = owes(findings=[(finding_ref(A, 'F1'), False), (finding_ref(B, 'F1'), False)],
                     items=[dict(id='T1-1', state='CLOSED')], carried=[dict(id='P1')])
