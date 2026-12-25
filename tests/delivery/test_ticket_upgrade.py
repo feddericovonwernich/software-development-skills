@@ -115,14 +115,16 @@ class UpgradeTest(unittest.TestCase):
             self.assertEqual(model.upgrade_hold(current, 'blocked', later)[0], 'wait')
             self.assertIsNone(model.upgrade_hold(current, 'idle', later))
             self.assertEqual(model.upgrade_action(current, 'idle', SETTLED, {'w1:p2': {}}, later)[0], 'stop_required')
-            self.assertEqual(model.upgrade_action(current, 'missing', SETTLED, {'w1:p2': {}}, later), ('resume', None))
+            self.assertEqual(model.upgrade_action(current, 'missing', SETTLED, {'w1:p9': {}}, later), ('resume', None))
             refuses(self, 'upgrade_held', model.upgrade_action, current, 'unknown', SETTLED, {}, later)
         self.assertIsNone(model.upgrade_hold(received, 'idle', here))
         self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}, here), ('prompt', None))
+        self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}, later)[0], 'stop_required')
         for startup in (self.current(), received):
             self.assertEqual(model.upgrade_action(startup, 'missing', SETTLED, {'w1:p9': {}}, here), ('resume', None))
-        for build in (here, later):  # A startup that was never prompted may still be starting, whatever the build is now.
-            refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'missing', SETTLED, {'w1:p2': {}}, build)
+        for build in (here, later):  # Something may still run in the pane of a startup, whatever the build is now.
+            for startup in (self.current(), received, prompted):
+                refuses(self, 'upgrade_held', model.upgrade_action, startup, 'missing', SETTLED, {'w1:p2': {}}, build)
             refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'idle', SETTLED, {}, build)
         model.require_prompt_target(received, 'w1:p2', 'idle', lambda: ('idle', 'w1:p2'))
         refuses(self, 'upgrade_held', model.require_prompt_target, received, 'w1:p3', 'idle', never)

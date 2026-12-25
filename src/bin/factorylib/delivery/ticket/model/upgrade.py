@@ -113,15 +113,15 @@ def require_original_host(session, build, matches):
         raise upgrade_held('Missing or conflicting original session transcript on its harness')
 
 
-def _prompted_before(current, build):
-    """Whether the last restart was prompted on another build than this one. No command lets that host write any more
-    (require_current_build), so its session is stopped and restarted like the original, with a prompt of its own."""
-    return bool(current and current.sent and current.reservation['build'] != build)
+def _of_this_build(current, build):
+    """Whether the last restart was made for this build. One made for another build is over: once acknowledged, its
+    session is stopped like the original before the next restart, whether or not it got its prompt (ADR-054)."""
+    return bool(current) and current.reservation['build'] == build
 
 
 def upgrade_hold(current, status, build):
     """What an upgrade to `build` does before reconciling the delivery: (action, reason), or None to go on."""
-    if current and current.sent and not _prompted_before(current, build):
+    if _of_this_build(current, build) and current.sent:
         return 'reconcile_prompt', 'Prompt committed, delivery uncertain; inspect the original session, never repeat it'
     if status in ('working', 'blocked'):
         return 'wait', 'Original session is still active'
@@ -138,12 +138,11 @@ def require_upgradable_delivery(delivery):
 def upgrade_action(current, status, settled, panes, build):
     """What an upgrade of a reconciled, inactive delivery to `build` does: (action, reason).
 
-    'stop_required' for an idle session no startup of this upgrade replaced, 'prompt' for an acknowledged startup, and
-    'resume' once the previous session and any pending startup are gone. `panes` are the live panes.
+    'stop_required' for the idle original or an idle session restarted for another build, 'prompt' for a startup
+    acknowledged on this one, and 'resume' once the previous session and the pane of its last startup are gone.
+    `panes` are the live panes.
     """
-    if _prompted_before(current, build):
-        current = None  # Its startup is complete, so only the session itself can still be there.
-    if not current and status in settled:
+    if status in settled and (not current or current.receipt and not _of_this_build(current, build)):
         return 'stop_required', 'Have the operator stop only this verified idle session, then recheck'
     if current and current.receipt and status in settled:
         return 'prompt', None
