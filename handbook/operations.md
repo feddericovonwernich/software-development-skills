@@ -43,11 +43,14 @@ What to know before you allow `merge`:
 
 When you are away, or work through an assistant, you can name one delegate for a project ([ADR-053](../decisions/ADR-053-the-owner-can-name-a-delegate-who-answers-for-them.md)). Tell the coordinator the name, what they may answer and for how long: 7 days unless you say otherwise, 30 at most. It shows you a form, and only your answer there names them.
 
+It holds for the project, in every run until that date. What they allow for a ticket ends with the run.
+
 You choose the kinds: what the factory may do for one ticket, what gets built, more review rounds, questions of a review, where open problems go, the same for private data and security, and new rounds for exhausted work. The form says what each includes. The first one lets them allow a merge.
 
-Your delegate then picks the choice with their own name, in the coordinator's terminal. The records say that they answered, not you. A pull request says "the owner's delegate", without the name.
+Your delegate then picks the choice with their own name, in the coordinator's terminal. The records say that they answered, not you. Only the private records of the project hold the name; everything else says "the owner's delegate".
 
 - Tell the coordinator to end it, or run `factory delegate withdraw PROJECT --reason TEXT`. It counts at once. What was answered before stays; take back a permission or an intake as usual. `factory delegate show PROJECT` says who can answer and until when.
+- What you answered yourself stays until you change it: a permission for a ticket, an answer to a review, the place of an open problem.
 - **These stay with you:** the permissions of the whole project, giving back what you took back, which checks a merge needs, new accounts, keys and live services, deleting what cannot be recovered, and saying that an old delivery is over.
 - **The factory cannot see who sits at the terminal.** It knows which choice was picked. Somebody who picks yours leaves a false record, and somebody at that terminal could name themselves. Give access only to people and assistants you trust.
 - An assistant that is part of the factory, such as the coordinator, cannot be your delegate.

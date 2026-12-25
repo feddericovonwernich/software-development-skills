@@ -58,7 +58,7 @@ Five review rounds of a decision may end without approval since its last approva
 "$F" --root "$PLANNING" review answer-apply "$RECORD" --request "$REQUEST"
 ```
 
-While [the owner's delegate](../factory-records.md#the-owners-delegate) may answer it, the form has a choice for them too. An answer approves nothing. After every `OWNER` item is answered, prepare the checker once more on the same round. An `OWNER` item about how to build the confirmed scope can also be answered by a [decision the factory may take itself](../../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself): record it after you accepted the ruling (an earlier one is refused), then `review answer-decide RECORD ROUND --item ID --decision N`. It is refused for an item about private data, security or lost data, and it is never the way to decide what the owner wants built.
+While [the owner's delegate](../factory-records.md#the-owners-delegate) may answer it, the form has a choice for them too, unless the owner answered the same before. Never write their name. An answer approves nothing. After every `OWNER` item is answered, prepare the checker once more on the same round. An `OWNER` item about how to build the confirmed scope can also be answered by a [decision the factory may take itself](../../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself): record it after you accepted the ruling (an earlier one is refused), then `review answer-decide RECORD ROUND --item ID --decision N`. It is refused for an item about private data, security or lost data, and it is never the way to decide what the owner wants built.
 
 ### Leftovers
 

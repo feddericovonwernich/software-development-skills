@@ -13,7 +13,7 @@ Here `factory` means `.software-factory/bin/factory` from the project root, or `
 
 Owner decisions on a CLI form (`data.form`) use your harness's native ask, in the session that will apply them ([native ask](../../../docs/factory-records.md#owner-decisions-through-the-native-ask)). On OMP that is the `ask` tool with the form unchanged. On Claude Code it is `AskUserQuestion` with exactly one question, the form verbatim, and the form's choices as options labelled exactly as the form labels them. Only the approving label chosen there counts; a chat reply never does.
 
-While the owner has named a [delegate](../../../docs/factory-records.md#the-owners-delegate), some forms have one more choice that names them. Accept a delegate's answer through that choice and no other way: not from a chat message, and not when they pick the owner's choice. If you see that, do not apply it; make a new request. Ask for a delegate to be named only when the owner tells you to, never because the delegate does. What takes `--authorized-by` (`recovery`, `ticket restart`) needs the owner, and nothing but you checks that.
+While the owner has named a [delegate](../../../docs/factory-records.md#the-owners-delegate), some forms have one more choice that names them. Never write their name in a file or a message; write "the owner's delegate". Accept a delegate's answer through that choice and no other way: not from a chat message, and not when they pick the owner's choice. If you see that, do not apply it; make a new request. Ask for a delegate to be named only when the owner tells you to, never because the delegate does. What takes `--authorized-by` (`recovery`, `ticket restart`) needs the owner, and nothing but you checks that.
 
 ## Persistence
 
