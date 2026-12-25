@@ -54,17 +54,18 @@ const ownForms = {
   Legacy: ['execution', 'legacy-form'],
   Intake: ['intake', 'confirm-form'],
   Review: ['review', 'answer-form'],
+  Delegate: ['delegate', 'form'],
 };
 
 // A message-only customer is asked in the final reply; only the CLI's own forms may ask. The owner's permissions
-// (ADR-045), confirmed intakes (ADR-046) and answers to a checked review (ADR-051) can be asked for in any run, resets and
-// legacy decisions only where the run exercises them.
+// (ADR-045), confirmed intakes (ADR-046), answers to a checked review (ADR-051) and delegate (ADR-053) can be asked for in any run,
+// resets and legacy decisions only where the run exercises them.
 export function installCustomerChannel(host: Host, channel: string) {
   host.on('beforeToolCall', async (event, ctx) => {
     if (event.toolName !== 'ask') return;
     const html = event.input.html;
-    const request = typeof html === 'string' && /^(?:<form><p>)?(Permission|Retry|Legacy|Intake|Review) request ([a-f0-9]{64})(?:<\/p><p>|\n)([\w-]+) \//.exec(html);
-    if (request && (channel === 'message-reset' || ['Permission', 'Intake', 'Review'].includes(request[1]))) {
+    const request = typeof html === 'string' && /^(?:<form><p>)?(Permission|Retry|Legacy|Intake|Review|Delegate) request ([a-f0-9]{64})(?:<\/p><p>|\n)([\w-]+) \//.exec(html);
+    if (request && (channel === 'message-reset' || ['Permission', 'Intake', 'Review', 'Delegate'].includes(request[1]))) {
       const data = await ticketCommand(ctx.cwd, ...ownForms[request[1] as keyof typeof ownForms], request[3], '--request', request[2])
         .catch(() => undefined);
       // An intake is asked in one or more native asks: a form on OMP, one plain question on Claude Code (ADR-046).
