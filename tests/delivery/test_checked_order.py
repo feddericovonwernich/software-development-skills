@@ -204,6 +204,44 @@ class DriftedRoundTest(CheckedOrder):
         self.rule(newer, [item(name, 'CLOSED') for name in ('T1', 'T2', 'T3')], prepared=checker)
         self.gate(newer)
 
+    def corrected_then_drifted(self):
+        """A rejected version, its approved correction, and then new architecture: the inputs of the approved round."""
+        self.rejected('first')
+        path = self.round_of_tests('second', role='fixer')
+        self.both(path)
+        self.rule(path, [item('T1', 'CLOSED')])
+        self.gate(path)
+        self.drift()
+        return self.last_inputs
+
+    def test_an_approved_correction_is_reviewed_again_unchanged_after_drift(self):
+        """The correction wanted the proof of its own round and the drift a later one, so no review could open."""
+        approved = self.corrected_then_drifted()
+        observed, evidence = self.version_of('again')
+        self.produce('tests', evidence=evidence)
+        self.evidence = evidence
+        path = self.open_review('tests', {**observed, 'artifact': approved['artifact'],
+                                          'technical_artifact': approved['technical_artifact']})
+        self.both(path)
+        self.rule(path, [item('T1', 'CLOSED')])
+        self.gate(path)
+
+    def test_an_approved_correction_never_cites_the_proof_of_the_rejected_version(self):
+        self.rejected('first')
+        before = self.last_inputs
+        path = self.round_of_tests('second', role='fixer')
+        self.both(path)
+        self.rule(path, [item('T1', 'CLOSED')])
+        approved = {key: self.last_inputs[key] for key in ('artifact', 'technical_artifact')}
+        self.open_review('tests', {**before, **approved}, violation='invalid_gate')
+        self.open_review('tests', self.last_inputs)
+
+    def test_an_approved_correction_is_not_replaced_after_drift_without_a_recorded_one(self):
+        self.corrected_then_drifted()
+        inputs, evidence = self.version_of('third')
+        self.produce('tests', role='fixer', evidence=evidence)
+        self.open_review('tests', inputs, violation='invalid_gate')
+
     def test_a_lane_prepared_before_drift_is_settled(self):
         """Status went on asking for its launch, which the old approvals refuse."""
         path = self.round_of_tests()
