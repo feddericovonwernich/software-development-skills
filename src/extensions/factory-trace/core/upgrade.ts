@@ -6,12 +6,13 @@ import type { Host } from './host';
 import { nonDefault, ownHarness, promptAgent, requireUnusedName, reserveWorkerPane, startAgent } from './runtime';
 import { components } from './vocabulary';
 
-// It checks the whole delivery, which takes a minute on a long one. A cancelled caller starts no further step.
+// It checks the whole delivery, which takes a minute on a long one. A cancelled caller starts no further step, but a
+// step that commits runs to its end: a prompt committed and never sent would strand the ticket.
 async function upgrade(factory: string, cwd: string, caller: AbortSignal | undefined, ...args: string[]) {
   caller?.throwIfAborted();
   const limit = AbortSignal.timeout(300_000);
   const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'upgrade', ...args],
-    { env: { ...process.env }, signal: caller ? AbortSignal.any([caller, limit]) : limit });
+    { env: { ...process.env }, signal: caller && args[0] === 'inspect' ? AbortSignal.any([caller, limit]) : limit });
   if (code !== 0) throw new Error(`Ticket upgrade: ${stderr.trim() || stdout.trim()}; inspect the original before retrying`);
   const report = JSON.parse(stdout);
   if (!report.ok || !report.data) throw new Error('Unverified ticket upgrade response');
