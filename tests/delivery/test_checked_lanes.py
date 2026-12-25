@@ -152,7 +152,7 @@ class CheckedLanesTest(CheckedFixture):
         self.call('review', 'dispose', path, '--assignment', metadata(old)['assignment'], '--attempt', '1', '--disposition',
                   'artifact_defect', '--reason', 'Fix it')
         path = self.round_of_tests('second', role='fixer')
-        self.assertEqual(metadata(path)['ruling_rule'], 1)
+        self.assertEqual(metadata(path)['ruling_rule'], 2)
         self.both(path)
         checker = self.prepare_lane(path, 'checker')
         self.rule(path, prepared=checker, status=1, violation='ruling_incomplete')

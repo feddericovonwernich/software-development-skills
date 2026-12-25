@@ -15,8 +15,9 @@ from support.cli import FACTORY
 sys.path.insert(0, str(Path(FACTORY).parent))
 from factorylib.core import Failure
 from factorylib.delivery.gate import (
-    ANSWERS, answer_reason, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps, is_checked, open_items, owed,
-    pins_ruling, round_answer, ruling_route, standing, unruled_findings,
+    ANSWERS, ANY_GAP, NO_GAP, RISKY_GAPS, answer_reason, asked, check_correction_role, check_gaps_answered,
+    check_within_limit, checked_decision, fixer_gaps, is_checked, open_items, owed, pins_ruling, round_answer, ruling_route,
+    standing, unruled_findings,
 )
 
 SEATS = ('contextual-a', 'fresh-b')
@@ -38,9 +39,9 @@ class History:
         return f'{self.serial:064x}'
 
     def round(self, gate='tests', scope='slice-01', verdicts=('APPROVED', 'APPROVED'), checked=True, renewed=False,
-              findings=(), bound=True):
-        row = dict(round=f'{gate}/{scope}/{len(self.rows) + 1}', gate=gate, scope=scope, checked=checked, renewed=renewed,
-                   verdicts=[], rulings=[], bound=lambda: bound)
+              findings=(), bound=True, rule=2):
+        row = dict(round=f'{gate}/{scope}/{len(self.rows) + 1}', gate=gate, scope=scope, checked=checked,
+                   rule=rule if checked else None, renewed=renewed, verdicts=[], rulings=[], bound=lambda: bound)
         # The CLI asks the whole gate check; here a checked round is approved when its answer says so.
         row['approved'] = lambda: not checked or self.answer(self.rows.index(row))['answer'] == 'approve'
         for role, verdict in zip(SEATS, verdicts):
@@ -62,8 +63,17 @@ class History:
                    if (other['gate'], other['scope']) == (row['gate'], row['scope'])]
         return round_answer(row, earlier, SEATS, self.answers)
 
-    def before(self, gate='tests', scope='slice-01'):
-        return standing([row for row in self.rows if (row['gate'], row['scope']) == (gate, scope)], False, self.answers)
+    def claim(self, *outcomes, renewed=False):
+        """What the next review round waits for, after accepted fixer outcomes: each its reasons, for the gaps that were still
+        open, or (the gaps it was handed, its reasons)."""
+        before, given = self.before(renewed=renewed), []
+        for outcome in outcomes:
+            gaps, reasons = outcome if isinstance(outcome, tuple) else (fixer_gaps(before, given)['open'], outcome)
+            given.append(dict(gaps=gaps, gap_reasons=reasons))
+        return fixer_gaps(before, given)
+
+    def before(self, gate='tests', scope='slice-01', renewed=False):
+        return standing([row for row in self.rows if (row['gate'], row['scope']) == (gate, scope)], renewed, self.answers)
 
 
 class CheckedRoundDecisionTest(unittest.TestCase):
@@ -112,7 +122,7 @@ class CheckedRoundDecisionTest(unittest.TestCase):
             self.assertFalse(pins_ruling(dict(fields, mode='light'), True))
         self.assertFalse(is_checked(dict(gate='tests', scope='ticket')))  # Without the pin, as before, forever.
         with self.assertRaises(Failure):
-            is_checked(dict(ruling_rule=2))
+            is_checked(dict(ruling_rule=3))
 
     def test_both_seats_are_staffed_whatever_the_first_says(self):
         # O2: B's rejection, or its BLOCKED, does not stop A from being asked.
@@ -192,41 +202,169 @@ class CheckedRoundDecisionTest(unittest.TestCase):
         self.history.rule(item('T1-1', 'BLOCK'))
         self.says('limit')
 
-    def test_an_approval_or_a_renewal_starts_the_count_and_the_first_ruling_again(self):
+    def test_an_approval_or_a_renewal_starts_the_count_again_and_not_the_first_ruling(self):
+        """Every renewal gave its decision a new first ruling, so small or already ruled gaps held it again."""
         self.history.round()
         self.history.rule(item('T1-1', 'BLOCK'))
         self.history.round()
         self.history.rule(item('T1-1', 'CLOSED'))
-        self.says('approve', first=False, count=1)
+        self.says('approve', holds=NO_GAP, count=1)
         for renewed in (False, True):
             self.history.round(renewed=renewed)
             self.history.rule(item('T1-1', 'CLOSED'), item('T1-2', 'GAP'))
-            self.says('correct', first=True, count=0)
+            self.says('approve', holds=RISKY_GAPS, count=0)
+        # Nothing is lost: the gap is open, for the code review and for the last look.
+        self.assertEqual([entry['item']['id'] for entry in open_items(self.history.rows)], ['T1-2'])
+        self.assertEqual(self.owes('code'), ([], [], ['T1-2']))
+        self.history.round(renewed=True)
+        self.history.rule(item('T1-2', 'BLOCK'), item('T1-3', 'GAP'))
+        self.says('correct', blocks=['T1-2'], gaps=[], count=0)  # A block always holds.
+
+    def test_a_gap_with_a_data_risk_holds_after_every_approval_and_renewal(self):
+        """The saved round is not worth lost or leaked data: such a gap holds exactly as in a round of the earlier rule."""
+        for rule in (1, 2):
+            for renewed in (False, True):
+                with self.subTest(rule=rule, renewed=renewed):
+                    self.history = History()
+                    self.history.round()
+                    self.history.rule(item('T1-1', 'CLOSED'))
+                    row = self.history.round(renewed=renewed, rule=rule)
+                    self.history.rule(item('T1-2', 'GAP'), item('T1-3', 'GAP', data_risk=True),
+                                      item('T1-4', 'GAP', data_risk=True, untestable=True))
+                    held = ['T1-2', 'T1-3'] if rule == 1 else ['T1-3']
+                    self.says('correct', gaps=held)
+                    claim = self.history.claim()
+                    self.assertEqual((claim['row'], claim['gaps'], claim['answered']), (row, held, False))
+                    self.history.round()
+                    self.history.rule(item('T1-3', 'GAP', data_risk=True))
+                    self.says('approve', holds=NO_GAP)  # Once there too.
+
+    def test_a_round_of_the_earlier_rule_keeps_it(self):
+        """The tests its gap sent back were changed and reviewed; as an approval it would refuse them without a renewal."""
+        self.history.round(rule=1)
+        self.history.rule(item('T1-1', 'CLOSED'))
+        self.history.round(rule=1)
+        self.history.rule(item('T1-2', 'GAP'))
+        self.says('correct', gaps=['T1-2'], holds=ANY_GAP)
+        self.assertEqual(self.history.claim()['gaps'], ['T1-2'])
+        self.history.round()
+        self.history.rule(item('T1-2', 'GAP'))
+        self.says('approve', holds=NO_GAP)
+        self.assertEqual(self.history.answer(1)['answer'], 'correct')
+
+    def test_rounds_without_a_ruling_leave_the_first_one_to_come(self):
+        """The rounds from before the rule, one that could not be reviewed, and one that waited for its checker and was outdated."""
+        self.history.round(checked=False)
+        self.history.round(verdicts=('BLOCKED', 'APPROVED'), renewed=True)
+        self.history.round(bound=False)
+        self.says('outdated')
+        self.history.round()
+        self.history.rule(item('T1-1', 'GAP'))
+        self.says('correct', holds=ANY_GAP, gaps=['T1-1'])
+
+    def test_a_first_ruling_on_a_round_that_ended_outdated_was_the_first(self):
+        self.history.round(bound=False)
+        ruling = self.history.rule(item('T1-1', 'OWNER'), item('T1-2', 'GAP'))
+        self.history.answers.append(dict(kind='item', ruling=ruling['sha256'], item='T1-1'))
+        self.says('outdated', gaps=['T1-2'])
+        self.assertEqual(self.history.claim()['gaps'], ['T1-2'])
+        self.history.round()
+        self.history.rule(item('T1-1', 'CLOSED'), item('T1-2', 'GAP'), item('T1-3', 'GAP'))
+        self.says('approve', holds=NO_GAP)
+
+    def test_gaps_no_fixer_answered_before_a_renewal_are_still_answered(self):
+        row = self.history.round()
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'BLOCK'))
+        found = dict(self.history.answer(), row=row)
+        self.assertEqual(asked(found, self.history.claim(), 'author'), (row, ['T1-2'], ['T1-1']))
+        self.assertIsNone(self.history.before(renewed=True)['ruled'])
+        for role in ('author', 'fixer'):  # The renewal ended the rest of what it asked for.
+            self.assertEqual(asked(None, self.history.claim(renewed=True), role), (row, [], ['T1-1']))
+        with self.assertRaises(Failure):
+            check_correction_role(['T1-1'], 'author')
+        self.history.round(renewed=True)
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'CLOSED'))
+        self.says('approve')
+        self.assertIsNone(self.history.claim(renewed=True))
+
+    def test_a_fixer_is_offered_whatever_the_next_round_waits_for(self):
+        """The demand and the offer had rules of their own: behind a round without a ruling, no fixer could meet the demand."""
+        row = self.history.round()
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'GAP'))
+        for between in (dict(), dict(verdicts=('BLOCKED', 'APPROVED')), dict(bound=False), dict(verdicts=(None, None))):
+            if between:
+                self.history.round(renewed=len(self.history.rows) == 1, **between)
+            found = dict(self.history.answer(), row=self.history.rows[-1])
+            for outcomes in ((), ({},), ({'T1-1': 'r'},), ({'T1-1': 'r'}, {'T1-2': 'r'})):
+                claim = self.history.claim(*outcomes)
+                with self.subTest(between=between, outcomes=outcomes):
+                    try:
+                        check_gaps_answered(claim, False)
+                        refused = False
+                    except Failure:
+                        refused = True
+                    self.assertEqual(refused, len(outcomes) < 2)
+                    if between:
+                        _, blocks, gaps = asked(found, claim, 'fixer')
+                        given = {name for outcome in outcomes for name in outcome}
+                        self.assertEqual((blocks, gaps), ([], [name for name in ('T1-1', 'T1-2') if name not in given]))
+                        # An author cannot answer, so it is refused only until a fixer did.
+                        self.assertEqual(bool(asked(found, claim, 'author')[2]), not outcomes)
+
+    def test_a_reason_counts_until_a_later_fixer_is_handed_that_gap_again(self):
+        """Two fixers that each explained another gap let the unchanged tests through, although neither answered for both."""
+        self.history.round()
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'GAP'))
+        both, first, second = ['T1-1', 'T1-2'], {'T1-1': 'r'}, {'T1-2': 'r'}
+        for outcomes, still_open in ((((both, first), (both, second)), ['T1-1']), (((both, first), (both, {})), both),
+                                     (((both, first), (['T1-2'], second)), []), (((both, first), (['T1-2'], {})), ['T1-2']),
+                                     (((both, first), (both, second), (['T1-1'], first)), [])):
+            with self.subTest(outcomes=outcomes):
+                claim = self.history.claim(*outcomes)
+                self.assertEqual(claim['open'], still_open)
+                check_gaps_answered(claim, True)
+                if still_open:
+                    self.assertRaises(Failure, check_gaps_answered, claim, False)
+                else:
+                    check_gaps_answered(claim, False)
+
+    def test_a_renewal_ends_what_the_gaps_of_the_earlier_rule_ask_for(self):
+        """A build before this one opened the next round without an answer, and nothing else could follow that one."""
+        for between in (dict(verdicts=('BLOCKED', 'APPROVED')), dict(bound=False)):
+            for rule in (1, 2):
+                with self.subTest(between=between, rule=rule):
+                    self.history = History()
+                    self.history.round(rule=1)
+                    self.history.rule(item('T1-1', 'GAP'))
+                    self.assertEqual(self.history.claim()['gaps'], ['T1-1'])
+                    self.assertIsNone(self.history.claim(renewed=True))
+                    self.history.round(renewed=True, rule=rule, **between)
+                    self.assertIsNone(self.history.claim())
+                    self.assertEqual(asked(dict(self.history.answer(), row=None), None, 'author'), (None, [], []))
 
     def test_rebinding_does_not_make_a_new_first_ruling(self):
         self.history.round()
         self.history.rule(item('T1-1', 'GAP'))
         self.history.round(verdicts=(None, None))
-        self.assertFalse(self.history.before()['first'])
+        self.says('staff', holds=NO_GAP)
 
     def test_the_first_rulings_gaps_need_a_fixers_answer(self):
         # B3, P2: a changed artifact, or a reason for every gap.
         self.history.round()
-        ruling = self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'GAP'), item('T1-3', 'BLOCK'))
-        needed = fixer_gaps(self.history.before())
-        self.assertEqual((needed['ruling'], needed['gaps']), (ruling['sha256'], ['T1-1', 'T1-2']))
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'GAP'), item('T1-3', 'BLOCK'))
+        self.assertEqual(self.history.claim()['gaps'], ['T1-1', 'T1-2'])
         both, one = {'T1-1': 'r', 'T1-2': 'r'}, {'T1-1': 'r'}
         for outcomes, changed, allowed in (([], True, False), ([one], False, False), ([one], True, True),
                                            ([both], False, True), ([{}], True, True)):
             with self.subTest(outcomes=outcomes, changed=changed):
-                call = lambda: check_gaps_answered(needed, [dict(gap_reasons=reasons) for reasons in outcomes], changed)
+                call = lambda: check_gaps_answered(self.history.claim(*outcomes), changed)
                 if allowed:
                     call()
                 else:
                     self.assertRaises(Failure, call)
         self.history.round()
         self.history.rule(item('T1-1', 'GAP'), item('T1-3', 'BLOCK'))
-        self.assertIsNone(fixer_gaps(self.history.before()))  # Only the first ruling's.
+        self.assertIsNone(self.history.claim())  # Only the first ruling's.
 
     def owes(self, gate='tests', scope='slice-01', gone=()):
         found = owed(self.history.rows, gate, scope, lambda *decision: decision not in gone)

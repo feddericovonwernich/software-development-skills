@@ -142,6 +142,23 @@ class CheckedRoundTest(CheckedFixture):
         self.rule(path, [item('T1', 'GAP', found)], prepared=checker)
         self.gate(path)  # A gap blocks once (O5, A5): it is a leftover now.
 
+    def test_a_reason_ends_when_a_later_fixer_is_handed_the_same_gap(self):
+        """Reasons of two fixers, each for another gap, together admitted tests that neither had changed."""
+        path = self.round_of_tests()
+        a, _ = self.both(path, a='REQUEST_CHANGES')
+        self.rule(path, [item('T1', 'GAP', ref(a)), item('T2', 'GAP')])
+        for reasons in ({'T1': 'The product cannot count below zero.'}, {'T2': 'The list is never missing.'}):
+            fixer = self.produce('tests', role='fixer', reasons=reasons, evidence=self.evidence)
+            self.assertEqual(metadata(Path(fixer['dispatch']))['ruling']['gaps'], ['T1', 'T2'])
+            self.open_review('tests', self.last_inputs, violation='gaps_unanswered')
+        # The third one changes the tests for T1: only T2 is still left as it was.
+        path = self.round_of_tests('second', role='fixer', reasons={'T2': 'A missing list is refused before.'})
+        self.both(path)
+        reasons = Path(self.prepare_lane(path, 'checker')['dispatch']).with_name('gap-reasons.md').read_text()
+        self.assertIn('T2 Item T2\n\nA missing list is refused before.', reasons)
+        for gone in ('T1', 'The list is never missing.'):
+            self.assertNotIn(gone, reasons)
+
     def test_what_a_lane_was_given_must_still_be_there_when_its_outcome_counts(self):
         path = self.round_of_tests()
         a, _ = self.both(path, a='REQUEST_CHANGES')
