@@ -32,6 +32,9 @@ class UpgradeTest(unittest.TestCase):
             with self.subTest(changed=changed):
                 refuses(self, 'upgrade_held', model.check_upgrade_reservation, {**self.RESERVATION, **changed}, None,
                         self.BINDING, pane)
+        # A prompted startup is followed only by one of another build.
+        model.check_upgrade_reservation(self.RESERVATION, None, self.BINDING, pane, prompted='sha256:a')
+        refuses(self, 'upgrade_held', model.check_upgrade_reservation, self.RESERVATION, None, self.BINDING, pane, prompted='sha256:b')
         for session in (dict(id='s'), dict(id='s', path='/f')):
             model.check_upgrade_receipt(self.RECEIPT, DIGEST, dict(self.RESERVATION, session=session))
         for changed in (dict(upgrade_sha256='b'), dict(pane='w1:p3'), dict(build='sha256:c'), dict(instance=''), dict(session=None),
@@ -39,10 +42,9 @@ class UpgradeTest(unittest.TestCase):
             with self.subTest(changed=changed):
                 refuses(self, 'upgrade_held', model.check_upgrade_receipt, {**self.RECEIPT, **changed}, DIGEST,
                         self.RESERVATION)
-        model.check_upgrade_prompt(set(), self.RECEIPT, 'r', lambda: dict(started_sha256='r'))
-        refuses(self, 'upgrade_held', model.check_upgrade_prompt, {'/later'}, self.RECEIPT, 'r', never)
-        refuses(self, 'upgrade_held', model.check_upgrade_prompt, set(), None, None, never)
-        refuses(self, 'upgrade_held', model.check_upgrade_prompt, set(), self.RECEIPT, 'r', lambda: dict(started_sha256='s'))
+        model.check_upgrade_prompt(self.RECEIPT, 'r', lambda: dict(started_sha256='r'))
+        refuses(self, 'upgrade_held', model.check_upgrade_prompt, None, None, never)
+        refuses(self, 'upgrade_held', model.check_upgrade_prompt, self.RECEIPT, 'r', lambda: dict(started_sha256='s'))
         model.require_current_build(self.RESERVATION, 'sha256:b')
         refuses(self, 'upgrade_held', model.require_current_build, self.RESERVATION, 'sha256:c')
 
@@ -105,17 +107,23 @@ class UpgradeTest(unittest.TestCase):
 
     def test_action_choice(self):
         received = self.current(receipt=self.RECEIPT)
-        self.assertEqual(model.upgrade_hold(self.current(sent=True), 'idle')[0], 'reconcile_prompt')
-        self.assertEqual(model.upgrade_hold(None, 'working')[0], 'wait')
-        self.assertEqual(model.upgrade_hold(None, 'blocked')[0], 'wait')
-        self.assertIsNone(model.upgrade_hold(received, 'idle'))
-        self.assertEqual(model.upgrade_action(None, 'idle', SETTLED, {})[0], 'stop_required')
-        self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}), ('prompt', None))
-        self.assertEqual(model.upgrade_action(None, 'missing', SETTLED, {}), ('resume', None))
+        prompted, here, later = self.current(receipt=self.RECEIPT, sent=True), 'sha256:b', 'sha256:c'
+        for status in ('idle', 'working', 'missing'):
+            self.assertEqual(model.upgrade_hold(prompted, status, here)[0], 'reconcile_prompt')
+        for current in (None, prompted):  # The original session, or the one an earlier upgrade restarted.
+            self.assertEqual(model.upgrade_hold(current, 'working', later)[0], 'wait')
+            self.assertEqual(model.upgrade_hold(current, 'blocked', later)[0], 'wait')
+            self.assertIsNone(model.upgrade_hold(current, 'idle', later))
+            self.assertEqual(model.upgrade_action(current, 'idle', SETTLED, {'w1:p2': {}}, later)[0], 'stop_required')
+            self.assertEqual(model.upgrade_action(current, 'missing', SETTLED, {'w1:p2': {}}, later), ('resume', None))
+            refuses(self, 'upgrade_held', model.upgrade_action, current, 'unknown', SETTLED, {}, later)
+        self.assertIsNone(model.upgrade_hold(received, 'idle', here))
+        self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}, here), ('prompt', None))
         for startup in (self.current(), received):
-            self.assertEqual(model.upgrade_action(startup, 'missing', SETTLED, {'w1:p9': {}}), ('resume', None))
-        refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'missing', SETTLED, {'w1:p2': {}})
-        refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'idle', SETTLED, {})
+            self.assertEqual(model.upgrade_action(startup, 'missing', SETTLED, {'w1:p9': {}}, here), ('resume', None))
+        for build in (here, later):  # A startup that was never prompted may still be starting, whatever the build is now.
+            refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'missing', SETTLED, {'w1:p2': {}}, build)
+            refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'idle', SETTLED, {}, build)
         model.require_prompt_target(received, 'w1:p2', 'idle', lambda: ('idle', 'w1:p2'))
         refuses(self, 'upgrade_held', model.require_prompt_target, received, 'w1:p3', 'idle', never)
         refuses(self, 'upgrade_held', model.require_prompt_target, received, 'w1:p2', 'idle', lambda: ('done', 'w1:p2'))
